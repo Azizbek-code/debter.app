@@ -59,7 +59,8 @@
       "Bash(mv /home/azizbek/debter.app/tma /home/azizbek/debter-tma)",
       "Bash(mv /home/azizbek/debter.app/admin /home/azizbek/debter-admin)",
       "Bash(mv /home/azizbek/debter.app/mobile /home/azizbek/debter-mobile)",
-      "Bash(grep -E \"^\\(tma|admin|mobile\\)$\")"
+      "Bash(grep -E \"^\\(tma|admin|mobile\\)$\")",
+      "Bash(npx --prefix /home/azizbek/debter-tma tsc --noEmit --project /home/azizbek/debter-tma/tsconfig.json)"
     ]
   }
 }
