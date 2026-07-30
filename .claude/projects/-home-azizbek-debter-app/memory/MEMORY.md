@@ -1,0 +1,1 @@
+- [Debter AI Overview](project_debter_overview.md) — Uzbek debt management for micro-entrepreneurs, voice-first Telegram Mini App

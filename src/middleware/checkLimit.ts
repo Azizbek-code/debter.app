@@ -1,0 +1,24 @@
+import { Request, Response, NextFunction } from 'express';
+import { checkLimit } from '../modules/subscription/subscription.service';
+import { forbidden } from '../utils/apiResponse';
+
+type LimitField = 'customers_count' | 'transactions_count' | 'ai_calls_count';
+
+export function requireLimit(field: LimitField) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const allowed = await checkLimit(req.user!.userId, field);
+      if (!allowed) {
+        const messages: Record<LimitField, string> = {
+          customers_count: 'Mijozlar limiti tugagan. Obunani yangilang.',
+          transactions_count: 'Oylik tranzaksiyalar limiti tugagan. Obunani yangilang.',
+          ai_calls_count: 'AI chaqiriqlar limiti tugagan. Obunani yangilang.',
+        };
+        return forbidden(res, messages[field]);
+      }
+      next();
+    } catch {
+      forbidden(res, 'Limit tekshirib bo\'lmadi. Keyinroq urinib ko\'ring.');
+    }
+  };
+}

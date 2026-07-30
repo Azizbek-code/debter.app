@@ -1,0 +1,172 @@
+import { env } from '../../config/env';
+import { logger } from '../../utils/logger';
+
+const BOT_TOKEN = env.TELEGRAM_BOT_TOKEN;
+const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
+
+interface InlineKeyboardButton {
+  text: string;
+  callback_data?: string;
+  url?: string;
+}
+
+interface SendMessageOptions {
+  parse_mode?: 'HTML' | 'Markdown' | 'MarkdownV2';
+  reply_markup?: {
+    inline_keyboard?: InlineKeyboardButton[][];
+  };
+}
+
+async function telegramRequest(method: string, body: Record<string, any>): Promise<any> {
+  const response = await fetch(`${TELEGRAM_API}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  const data: any = await response.json();
+
+  if (!data.ok) {
+    const error = Object.assign(
+      new Error(`Telegram API error: ${data.description || 'Unknown error'}`),
+      { statusCode: response.status, telegramError: data }
+    );
+    throw error;
+  }
+
+  return data.result;
+}
+
+/**
+ * Send a text message to a Telegram chat
+ */
+export async function sendTelegramMessage(
+  chatId: string,
+  text: string,
+  options?: SendMessageOptions
+): Promise<any> {
+  if (!BOT_TOKEN) {
+    logger.warn('Telegram bot token not configured, skipping message send');
+    return null;
+  }
+
+  try {
+    const result = await telegramRequest('sendMessage', {
+      chat_id: chatId,
+      text,
+      parse_mode: options?.parse_mode || 'HTML',
+      ...(options?.reply_markup && { reply_markup: options.reply_markup }),
+    });
+
+    logger.info(`Telegram message sent to chat ${chatId}`);
+    return result;
+  } catch (error: any) {
+    logger.error(`Failed to send Telegram message to ${chatId}: ${error.message}`);
+    throw error;
+  }
+}
+
+/**
+ * Send a reminder message with inline buttons (Paid / Later)
+ */
+export async function sendTelegramReminder(
+  telegramId: string,
+  message: string,
+  reminderId?: string
+): Promise<any> {
+  if (!BOT_TOKEN) {
+    logger.warn('Telegram bot token not configured, skipping reminder send');
+    return null;
+  }
+
+  const inlineKeyboard: InlineKeyboardButton[][] = [];
+
+  if (reminderId) {
+    inlineKeyboard.push([
+      { text: '✅ To\'landi', callback_data: `reminder_paid:${reminderId}` },
+      { text: '⏰ Keyinroq', callback_data: `reminder_later:${reminderId}` },
+    ]);
+  }
+
+  try {
+    const result = await telegramRequest('sendMessage', {
+      chat_id: telegramId,
+      text: `📋 <b>Eslatma</b>\n\n${message}`,
+      parse_mode: 'HTML',
+      ...(inlineKeyboard.length > 0 && {
+        reply_markup: { inline_keyboard: inlineKeyboard },
+      }),
+    });
+
+    logger.info(`Telegram reminder sent to ${telegramId}`);
+    return result;
+  } catch (error: any) {
+    logger.error(`Failed to send Telegram reminder to ${telegramId}: ${error.message}`);
+    throw error;
+  }
+}
+
+/**
+ * Answer a callback query (acknowledge button press)
+ */
+export async function answerCallbackQuery(
+  callbackQueryId: string,
+  text?: string
+): Promise<any> {
+  if (!BOT_TOKEN) return null;
+
+  return telegramRequest('answerCallbackQuery', {
+    callback_query_id: callbackQueryId,
+    text: text || '',
+  });
+}
+
+/**
+ * Download a file from Telegram servers
+ */
+export async function downloadTelegramFile(fileId: string): Promise<Buffer> {
+  if (!BOT_TOKEN) {
+    throw Object.assign(new Error('Telegram bot token not configured'), { statusCode: 500 });
+  }
+
+  // Get file path
+  const fileInfo = await telegramRequest('getFile', { file_id: fileId });
+  const filePath = fileInfo.file_path;
+
+  // Download file
+  const fileUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
+  const response = await fetch(fileUrl);
+
+  if (!response.ok) {
+    throw Object.assign(
+      new Error(`Failed to download Telegram file: ${response.statusText}`),
+      { statusCode: response.status }
+    );
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+/**
+ * Set webhook URL for the bot
+ */
+export async function setWebhook(webhookUrl: string): Promise<any> {
+  if (!BOT_TOKEN) {
+    logger.warn('Telegram bot token not configured, skipping webhook setup');
+    return null;
+  }
+
+  try {
+    const result = await telegramRequest('setWebhook', {
+      url: webhookUrl,
+      allowed_updates: ['message', 'callback_query'],
+    });
+
+    logger.info(`Telegram webhook set to: ${webhookUrl}`);
+    return result;
+  } catch (error: any) {
+    logger.error(`Failed to set Telegram webhook: ${error.message}`);
+    throw error;
+  }
+}

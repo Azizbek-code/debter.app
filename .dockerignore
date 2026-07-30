@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+uploads/*
+logs/*
+mobile
+admin
+tma
+.git
+.github
+*.md
