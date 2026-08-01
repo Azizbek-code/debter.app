@@ -8,6 +8,7 @@ const controller = new DashboardController();
 
 router.use(authenticate);
 
+router.get('/', controller.getTmaDashboard);
 router.get('/stats', controller.getStats);
 router.get('/daily-payments', controller.getDailyPayments);
 router.get('/recent-activity', controller.getRecentActivity);

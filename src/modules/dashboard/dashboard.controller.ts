@@ -7,6 +7,15 @@ const dashboardService = new DashboardService();
 const aiService = new AIService();
 
 export class DashboardController {
+  async getTmaDashboard(req: Request, res: Response, next: NextFunction) {
+    try {
+      const stats = await dashboardService.getTmaDashboard(req.user!.userId);
+      res.json(stats);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getStats(req: Request, res: Response, next: NextFunction) {
     try {
       const stats = await dashboardService.getStats(req.user!.userId);

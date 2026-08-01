@@ -1,6 +1,34 @@
 import { query } from '../../config/database';
 
 export class DashboardService {
+  async getTmaDashboard(ownerId: string) {
+    const stats = await query(
+      `SELECT
+        COALESCE(SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END), 0) as total_debt,
+        COALESCE(SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0) as total_paid
+       FROM transactions WHERE owner_id = $1`,
+      [ownerId]
+    );
+
+    const customerCount = await query(
+      'SELECT COUNT(*) FROM customers WHERE owner_id = $1 AND deleted_at IS NULL',
+      [ownerId]
+    );
+
+    const todayTx = await query(
+      `SELECT COUNT(*) FROM transactions
+       WHERE owner_id = $1 AND DATE(created_at) = CURRENT_DATE`,
+      [ownerId]
+    );
+
+    return {
+      total_debt: parseFloat(stats.rows[0].total_debt),
+      total_paid: parseFloat(stats.rows[0].total_paid),
+      customer_count: parseInt(customerCount.rows[0].count),
+      today_transactions: parseInt(todayTx.rows[0].count),
+    };
+  }
+
   async getStats(ownerId: string) {
     const stats = await query(
       `SELECT
