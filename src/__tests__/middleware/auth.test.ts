@@ -48,7 +48,7 @@ describe('authenticate middleware', () => {
 
     authenticate(req as Request, res as Response, next);
 
-    expect(mockUnauthorized).toHaveBeenCalledWith(res, 'Token taqdim etilmagan');
+    expect(mockUnauthorized).toHaveBeenCalledWith(res, 'Noto\'g\'ri auth format');
     expect(next).not.toHaveBeenCalled();
   });
 
