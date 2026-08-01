@@ -5,7 +5,7 @@ import { validate } from '../../middleware/validate';
 import { upload } from '../../middleware/upload';
 import { aiLimiter, migrationLimiter } from '../../middleware/rateLimiter';
 import { requireLimit } from '../../middleware/checkLimit';
-import { chatMessageSchema, reminderTextSchema, batchConfirmSchema } from './ai.schema';
+import { chatMessageSchema, reminderTextSchema, batchConfirmSchema, voiceConfirmSchema } from './ai.schema';
 
 const router = Router();
 const controller = new AIController();
@@ -14,6 +14,7 @@ router.use(authenticate);
 
 router.post('/voice', aiLimiter, requireLimit('ai_calls_count'), upload.single('audio'), controller.processVoice);
 router.post('/voice-execute', aiLimiter, requireLimit('ai_calls_count'), upload.single('audio'), controller.voiceAndExecute);
+router.post('/voice-confirm', validate(voiceConfirmSchema), controller.confirmVoice);
 router.get('/identify-customer', controller.identifyCustomer);
 router.post('/scan-receipt', aiLimiter, requireLimit('ai_calls_count'), upload.single('image'), controller.scanReceipt);
 router.post('/scan-ledger', migrationLimiter, requireLimit('ai_calls_count'), upload.single('image'), controller.scanLedger);

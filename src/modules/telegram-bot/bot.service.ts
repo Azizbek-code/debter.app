@@ -108,6 +108,34 @@ export async function sendTelegramReminder(
 }
 
 /**
+ * Edit a previously sent message (used to update inline-keyboard cards in place)
+ */
+export async function editTelegramMessage(
+  chatId: string,
+  messageId: number,
+  text: string,
+  options?: SendMessageOptions
+): Promise<any> {
+  if (!BOT_TOKEN) return null;
+
+  try {
+    const result = await telegramRequest('editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text,
+      parse_mode: options?.parse_mode || 'HTML',
+      ...(options?.reply_markup && { reply_markup: options.reply_markup }),
+    });
+
+    logger.info(`Telegram message ${messageId} edited in chat ${chatId}`);
+    return result;
+  } catch (error: any) {
+    logger.error(`Failed to edit Telegram message ${messageId} in ${chatId}: ${error.message}`);
+    throw error;
+  }
+}
+
+/**
  * Answer a callback query (acknowledge button press)
  */
 export async function answerCallbackQuery(

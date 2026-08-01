@@ -7,13 +7,17 @@ import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { hashPassword } from '../../utils/hash';
 import { chatCompletion, transcribeAudio } from '../ai/groq.client';
+import { AIService } from '../ai/ai.service';
 import {
   sendTelegramMessage,
   sendTelegramReminder,
   answerCallbackQuery,
   downloadTelegramFile,
+  editTelegramMessage,
   setWebhook,
 } from './bot.service';
+
+const aiService = new AIService();
 
 interface TelegramUpdate {
   update_id: number;
@@ -36,6 +40,24 @@ interface TelegramCallbackQuery {
   message?: { chat: { id: number }; message_id: number };
   data?: string;
 }
+
+/**
+ * Pending voice transaction awaiting user confirmation via inline keyboard.
+ * Keyed by chat_id; callback data is too small to carry the full extraction.
+ */
+interface PendingVoiceAction {
+  ownerTelegramId: string;
+  messageId?: number;
+  transcription: string;
+  amount?: number;
+  type?: 'debt' | 'payment';
+  customerName?: string;
+  matchedCustomerId?: string;
+  matchedCustomerName?: string;
+  candidates?: { id: string; name: string; phone?: string }[];
+}
+
+const pendingVoiceActions = new Map<string, PendingVoiceAction>();
 
 /**
  * Set up Telegram Bot webhook handler
@@ -742,7 +764,39 @@ async function handleVoiceMessage(message: TelegramMessage): Promise<void> {
       return;
     }
 
-    // Process transcription as text message
+    // Extract transaction data from the transcription
+    let extracted;
+    try {
+      const result = await aiService.extractVoiceText(user.id, transcription);
+      extracted = result.extracted;
+    } catch (error: any) {
+      logger.error(`Voice extraction error for telegram user ${telegramId}: ${error.message}`);
+      await sendTelegramMessage(chatId, 'Ovozli xabarni qayta ishlashda xatolik. Qayta urinib ko\'ring.');
+      return;
+    }
+
+    // If a transaction was recognized → show an editable confirm card
+    if (extracted.amount && (extracted.customer_name || extracted.matched_customer)) {
+      const resolution = extracted.resolution;
+      const isResolved = resolution === 'exact' || resolution === 'fuzzy';
+
+      const pending: PendingVoiceAction = {
+        ownerTelegramId: telegramId,
+        transcription,
+        amount: extracted.amount,
+        type: extracted.type === 'payment' ? 'payment' : 'debt',
+        customerName: extracted.customer_name || undefined,
+        matchedCustomerId: isResolved ? extracted.matched_customer?.id : undefined,
+        matchedCustomerName: isResolved ? extracted.matched_customer?.name : undefined,
+        candidates: extracted.candidates || [],
+      };
+
+      pendingVoiceActions.set(chatId, pending);
+      await renderVoiceConfirmCard(chatId, pending);
+      return;
+    }
+
+    // Not a transaction command — treat as a regular message (AI chat)
     const fakeMessage: TelegramMessage = {
       ...message,
       text: transcription,
@@ -752,6 +806,195 @@ async function handleVoiceMessage(message: TelegramMessage): Promise<void> {
   } catch (error: any) {
     logger.error(`Voice processing error for telegram user ${telegramId}: ${error.message}`);
     await sendTelegramMessage(chatId, 'Ovozli xabarni qayta ishlashda xatolik. Matn yuboring.');
+  }
+}
+
+/**
+ * Render (or re-render) the voice transaction confirm card with inline keyboard
+ */
+async function renderVoiceConfirmCard(chatId: string, pending: PendingVoiceAction): Promise<void> {
+  const text = buildVoiceConfirmText(pending);
+  const keyboard: any[][] = [];
+
+  if (pending.matchedCustomerId && pending.matchedCustomerName) {
+    keyboard.push([
+      { text: `✅ Tasdiqlash: ${pending.matchedCustomerName}`, callback_data: 'voice_confirm:' },
+    ]);
+  }
+
+  if (pending.candidates && pending.candidates.length > 0) {
+    for (const candidate of pending.candidates) {
+      keyboard.push([{ text: `👤 ${candidate.name}`, callback_data: `voice_choose:${candidate.id}` }]);
+    }
+  }
+
+  if (pending.customerName && !pending.matchedCustomerId) {
+    keyboard.push([
+      { text: `🆕 Yangi mijoz: ${pending.customerName}`, callback_data: 'voice_confirm_new:' },
+    ]);
+  }
+
+  keyboard.push([{ text: '❌ Bekor qilish', callback_data: 'voice_cancel:' }]);
+
+  const options = {
+    parse_mode: 'HTML' as const,
+    reply_markup: { inline_keyboard: keyboard },
+  };
+
+  if (pending.messageId) {
+    await editTelegramMessage(chatId, pending.messageId, text, options);
+  } else {
+    const sent = await sendTelegramMessage(chatId, text, options);
+    pending.messageId = sent?.message_id;
+  }
+}
+
+function buildVoiceConfirmText(pending: PendingVoiceAction): string {
+  let text = '🎤 <b>Ovozli buyruq tanindi</b>\n\n';
+  text += `<i>${escapeHtml(pending.transcription)}</i>\n\n`;
+  if (pending.matchedCustomerName) {
+    text += `👤 Mijoz: <b>${escapeHtml(pending.matchedCustomerName)}</b>\n`;
+  } else if (pending.customerName) {
+    text += `👤 Mijoz: <b>${escapeHtml(pending.customerName)}</b>\n`;
+  }
+  if (pending.amount) {
+    text += `💰 Summa: <b>${formatAmount(pending.amount)}</b>\n`;
+  }
+  if (pending.type) {
+    text += `📊 Tur: <b>${pending.type === 'payment' ? "To'lov" : 'Qarz'}</b>\n`;
+  }
+  text += '\nQuyidagilardan birini tanlang:';
+  return text;
+}
+
+function escapeHtml(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Confirm and save a voice transaction to an existing (matched) customer
+ */
+async function handleVoiceConfirm(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const pending = pendingVoiceActions.get(chatId);
+  const telegramId = callbackQuery.from.id.toString();
+
+  if (!pending || pending.ownerTelegramId !== telegramId) {
+    await answerCallbackQuery(callbackQuery.id, 'Amal muddati o\'tgan yoki mavjud emas');
+    return;
+  }
+
+  if (!pending.amount || !pending.matchedCustomerId) {
+    await answerCallbackQuery(callbackQuery.id, 'Ma\'lumot yetarli emas');
+    return;
+  }
+
+  const owner = await findUserByTelegramId(telegramId);
+  if (!owner) {
+    await answerCallbackQuery(callbackQuery.id, 'Hisob topilmadi');
+    return;
+  }
+
+  try {
+    await aiService.confirmVoiceEntry(owner.id, {
+      transcription: pending.transcription,
+      customer_id: pending.matchedCustomerId,
+      amount: pending.amount,
+      type: pending.type || 'debt',
+    });
+    pendingVoiceActions.delete(chatId);
+    await answerCallbackQuery(callbackQuery.id, '✅ Saqlandi');
+    await editTelegramMessage(chatId, pending.messageId!, `✅ <b>Saqlandi!</b>\n\n${buildVoiceConfirmText(pending)}`);
+  } catch (error: any) {
+    logger.error(`Voice confirm error for chat ${chatId}: ${error.message}`);
+    await answerCallbackQuery(callbackQuery.id, 'Saqlashda xatolik');
+  }
+}
+
+/**
+ * Confirm and save a voice transaction creating a new customer
+ */
+async function handleVoiceConfirmNew(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const pending = pendingVoiceActions.get(chatId);
+  const telegramId = callbackQuery.from.id.toString();
+
+  if (!pending || pending.ownerTelegramId !== telegramId) {
+    await answerCallbackQuery(callbackQuery.id, 'Amal muddati o\'tgan yoki mavjud emas');
+    return;
+  }
+
+  if (!pending.amount || !pending.customerName) {
+    await answerCallbackQuery(callbackQuery.id, 'Ma\'lumot yetarli emas');
+    return;
+  }
+
+  const owner = await findUserByTelegramId(telegramId);
+  if (!owner) {
+    await answerCallbackQuery(callbackQuery.id, 'Hisob topilmadi');
+    return;
+  }
+
+  try {
+    await aiService.confirmVoiceEntry(owner.id, {
+      transcription: pending.transcription,
+      new_customer_name: pending.customerName,
+      amount: pending.amount,
+      type: pending.type || 'debt',
+    });
+    pendingVoiceActions.delete(chatId);
+    await answerCallbackQuery(callbackQuery.id, '✅ Saqlandi');
+    await editTelegramMessage(chatId, pending.messageId!, `✅ <b>Saqlandi!</b>\n\n${buildVoiceConfirmText(pending)}`);
+  } catch (error: any) {
+    logger.error(`Voice confirm-new error for chat ${chatId}: ${error.message}`);
+    await answerCallbackQuery(callbackQuery.id, 'Saqlashda xatolik');
+  }
+}
+
+/**
+ * Pick one of the candidate customers (resolution = multiple)
+ */
+async function handleVoiceChoose(
+  customerId: string,
+  chatId: string,
+  callbackQuery: TelegramCallbackQuery
+): Promise<void> {
+  const pending = pendingVoiceActions.get(chatId);
+  const telegramId = callbackQuery.from.id.toString();
+
+  if (!pending || pending.ownerTelegramId !== telegramId) {
+    await answerCallbackQuery(callbackQuery.id, 'Amal muddati o\'tgan yoki mavjud emas');
+    return;
+  }
+
+  const candidate = pending.candidates?.find((c) => c.id === customerId);
+  if (!candidate) {
+    await answerCallbackQuery(callbackQuery.id, 'Mijoz topilmadi');
+    return;
+  }
+
+  pending.matchedCustomerId = candidate.id;
+  pending.matchedCustomerName = candidate.name;
+  pending.candidates = [];
+
+  await answerCallbackQuery(callbackQuery.id, `Tanlandi: ${candidate.name}`);
+  await renderVoiceConfirmCard(chatId, pending);
+}
+
+/**
+ * Cancel a pending voice transaction
+ */
+async function handleVoiceCancel(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const pending = pendingVoiceActions.get(chatId);
+  const telegramId = callbackQuery.from.id.toString();
+
+  if (!pending || pending.ownerTelegramId !== telegramId) {
+    await answerCallbackQuery(callbackQuery.id, 'Amal muddati o\'tgan yoki mavjud emas');
+    return;
+  }
+
+  pendingVoiceActions.delete(chatId);
+  await answerCallbackQuery(callbackQuery.id, 'Bekor qilindi');
+  if (pending.messageId) {
+    await editTelegramMessage(chatId, pending.messageId, '❌ Bekor qilindi.');
   }
 }
 
@@ -774,6 +1017,14 @@ async function handleCallbackQuery(callbackQuery: TelegramCallbackQuery): Promis
     } else if (data.startsWith('reminder_later:')) {
       const reminderId = data.replace('reminder_later:', '');
       await handleReminderLater(reminderId, chatId, callbackQuery);
+    } else if (data === 'voice_confirm:') {
+      await handleVoiceConfirm(chatId, callbackQuery);
+    } else if (data === 'voice_confirm_new:') {
+      await handleVoiceConfirmNew(chatId, callbackQuery);
+    } else if (data === 'voice_cancel:') {
+      await handleVoiceCancel(chatId, callbackQuery);
+    } else if (data.startsWith('voice_choose:')) {
+      await handleVoiceChoose(data.replace('voice_choose:', ''), chatId, callbackQuery);
     }
   } catch (error: any) {
     logger.error(`Callback query error: ${error.message}`);

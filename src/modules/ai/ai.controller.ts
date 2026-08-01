@@ -203,4 +203,20 @@ export class AIController {
       }
     }
   }
+
+  async confirmVoice(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { transcription, customer_id, new_customer_name, amount, type } = req.body;
+      const result = await aiService.confirmVoiceEntry(req.user!.userId, {
+        transcription,
+        customer_id,
+        new_customer_name,
+        amount,
+        type,
+      });
+      api.created(res, { message: 'Tranzaksiya saqlandi', data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

@@ -15,6 +15,24 @@ export class AIService {
 
     await this.logUsage(ownerId, 'voice_command');
 
+    const extracted = await this.extractFromTranscription(ownerId, transcription);
+
+    // Clean up audio file
+    fs.unlink(audioFilePath, () => {});
+
+    return { transcription, extracted };
+  }
+
+  /**
+   * Extract transaction data from an already-transcribed voice text (bot path,
+   * where the audio was transcribed separately). No re-transcription.
+   */
+  async extractVoiceText(ownerId: string, transcription: string) {
+    const extracted = await this.extractFromTranscription(ownerId, transcription);
+    return { transcription, extracted };
+  }
+
+  private async extractFromTranscription(ownerId: string, transcription: string) {
     const extractionPrompt = `Sen qarz-daftar ilovasi uchun yordamchi AI'san. Foydalanuvchi ovozli buyruq berdi. Matni:
 "${transcription}"
 
@@ -70,10 +88,7 @@ Faqat JSON qaytar, boshqa hech narsa yozma. Agar biror ma'lumot topilmasa, null 
       }
     }
 
-    // Clean up audio file
-    fs.unlink(audioFilePath, () => {});
-
-    return { transcription, extracted: parsed };
+    return parsed;
   }
 
   async identifyCustomer(ownerId: string, name: string) {
@@ -443,6 +458,47 @@ Qisqa va aniq tavsiya ber: qaysi mijozlardan to'lov olish kerak, umumiy holat qa
       action_taken: true,
       transaction: tx.rows[0],
     };
+  }
+
+  /**
+   * Save a voice entry that the user reviewed/edited on the client.
+   * No re-transcription: uses the already-extracted values + user overrides.
+   */
+  async confirmVoiceEntry(ownerId: string, data: {
+    transcription?: string;
+    customer_id?: string;
+    new_customer_name?: string;
+    amount: number;
+    type: 'debt' | 'payment';
+  }) {
+    let customerId = data.customer_id;
+
+    if (!customerId && data.new_customer_name) {
+      const newCustomer = await query(
+        'INSERT INTO customers (owner_id, name) VALUES ($1, $2) RETURNING id',
+        [ownerId, data.new_customer_name.trim()]
+      );
+      customerId = newCustomer.rows[0].id;
+    }
+
+    if (!customerId) {
+      throw Object.assign(new Error('Mijoz tanlanmadi'), { statusCode: 400 });
+    }
+
+    const tx = await query(
+      `INSERT INTO transactions (owner_id, customer_id, amount, type, description, source, ai_processed)
+       VALUES ($1, $2, $3, $4, $5, 'voice', true)
+       RETURNING *`,
+      [
+        ownerId,
+        customerId,
+        data.amount,
+        data.type,
+        data.transcription ? `Ovozli buyruq: "${data.transcription}"` : null,
+      ]
+    );
+
+    return { transaction: tx.rows[0], action_taken: true };
   }
 
   private async logUsage(ownerId: string, service: string) {

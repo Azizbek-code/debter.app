@@ -20,3 +20,13 @@ export const batchConfirmSchema = z.object({
     description: z.string().optional(),
   })).min(1, 'Kamida bitta yozuv bo\'lishi kerak'),
 });
+
+export const voiceConfirmSchema = z.object({
+  transcription: z.string().optional(),
+  customer_id: z.string().uuid().optional(),
+  new_customer_name: z.string().min(1, 'Mijoz ismi bo\'sh bo\'lmasligi kerak').optional(),
+  amount: z.number().positive('Summa musbat son bo\'lishi kerak'),
+  type: z.enum(['debt', 'payment']),
+}).refine((data) => data.customer_id || data.new_customer_name, {
+  message: 'Mijoz tanlang yoki yangi mijoz ismi kiriting',
+});
