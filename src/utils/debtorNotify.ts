@@ -1,4 +1,5 @@
 import { query } from '../config/database';
+import { env } from '../config/env';
 import { sendTelegramMessage } from '../modules/telegram-bot/bot.service';
 import { sendSMS } from './sms';
 import { logger } from './logger';
@@ -88,7 +89,7 @@ export async function notifyDebtorInvite(params: {
     if (owner.rows.length === 0) return { channel: 'none', success: false };
 
     const shopName = owner.rows[0].business_name || owner.rows[0].full_name;
-    const botUsername = process.env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
     const deepLink = `https://t.me/${botUsername}?start=shop_${ownerId}`;
 
     if (customerPhone) {

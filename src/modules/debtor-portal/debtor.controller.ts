@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import * as debtorService from './debtor.service';
 import { query } from '../../config/database';
+import { env } from '../../config/env';
 import { sendSMS } from '../../utils/sms';
 import { sendTelegramMessage } from '../telegram-bot/bot.service';
 import { success, error, notFound } from '../../utils/apiResponse';
@@ -173,7 +174,7 @@ export async function sendPortalLink(req: Request, res: Response) {
     const { channel } = req.body;
 
     const token = await debtorService.generateAccessToken(ownerId, customerId);
-    const frontendUrl = process.env.FRONTEND_URL || 'https://debter.app';
+    const frontendUrl = env.FRONTEND_URL || 'https://debter.app';
     const portalLink = `${frontendUrl}/debtor/${token.token}`;
 
     const customerData = await query(
@@ -240,7 +241,7 @@ export async function sendPortalLink(req: Request, res: Response) {
 export async function getQRDeepLink(req: Request, res: Response) {
   try {
     const ownerId = req.user!.userId;
-    const botUsername = process.env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
     const deepLink = `https://t.me/${botUsername}?start=shop_${ownerId}`;
 
     success(res, {

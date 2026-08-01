@@ -25,6 +25,7 @@ const envSchema = z.object({
 
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_WEBHOOK_URL: z.string().optional(),
+  TELEGRAM_BOT_USERNAME: z.string().optional(),
 
   RATE_LIMIT_WINDOW_MS: z.string().default('60000'),
   RATE_LIMIT_MAX: z.string().default('100'),

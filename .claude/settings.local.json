@@ -96,7 +96,8 @@
       "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('scripts:', json.dumps\\(d.get\\('scripts',{}\\)\\)\\)\")",
       "Bash(docker build *)",
       "Bash(docker run *)",
-      "Bash(echo \"EXIT: $?\")"
+      "Bash(echo \"EXIT: $?\")",
+      "Bash(echo \"Exit: $?\")"
     ]
   }
 }
