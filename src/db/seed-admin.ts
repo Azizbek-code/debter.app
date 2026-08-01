@@ -1,10 +1,10 @@
 import { pool } from '../config/database';
 import { hashPassword } from '../utils/hash';
 
-async function seedAdmin() {
-  const email = 'elemahunovbahrombek@gmail.com';
-  const password = '197926BB';
-  const fullName = 'Bahrombek Elemahunov';
+export async function ensureAdmin(): Promise<void> {
+  const email = process.env.ADMIN_EMAIL || 'elemahunovbahrombek@gmail.com';
+  const password = process.env.ADMIN_PASSWORD || '197926BB';
+  const fullName = process.env.ADMIN_NAME || 'Bahrombek Elemahunov';
 
   const existing = await pool.query('SELECT id FROM profiles WHERE email = $1', [email]);
   if (existing.rows.length > 0) {
@@ -12,7 +12,6 @@ async function seedAdmin() {
       'UPDATE profiles SET role = $1, is_active = true WHERE email = $2',
       ['admin', email]
     );
-    console.log('Admin mavjud edi — rol yangilandi.');
   } else {
     const password_hash = await hashPassword(password);
     await pool.query(
@@ -20,14 +19,19 @@ async function seedAdmin() {
        VALUES ($1, $2, $3, 'admin', 'uz', true)`,
       [email, password_hash, fullName]
     );
-    console.log('Admin yaratildi.');
   }
+}
 
+async function seedAdminCLI() {
+  await ensureAdmin();
+  console.log('Admin yaratildi yoki yangilandi.');
   await pool.end();
   process.exit(0);
 }
 
-seedAdmin().catch((err) => {
-  console.error('Seed xatolik:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  seedAdminCLI().catch((err) => {
+    console.error('Seed xatolik:', err);
+    process.exit(1);
+  });
+}

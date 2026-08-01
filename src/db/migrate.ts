@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { pool } from '../config/database';
 import { logger } from '../utils/logger';
+import { ensureAdmin } from './seed-admin';
 
 async function migrate() {
   const migrationsDir = path.join(__dirname, 'migrations');
@@ -63,6 +64,10 @@ async function migrate() {
   }
 
   logger.info('All migrations applied successfully');
+
+  await ensureAdmin();
+  logger.info('Admin ensured');
+
   await pool.end();
 }
 

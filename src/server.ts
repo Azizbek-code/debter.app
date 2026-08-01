@@ -3,6 +3,8 @@ import { env } from './config/env';
 import { pool } from './config/database';
 import { logger } from './utils/logger';
 import { startScheduler } from './modules/scheduler/scheduler';
+import { ensureAdmin } from './db/seed-admin';
+import { runUpdateNotifier } from './modules/telegram-bot/updateNotifier';
 
 const PORT = parseInt(env.PORT);
 
@@ -18,6 +20,16 @@ async function start() {
 
       // Start cron scheduler after server is running
       startScheduler();
+
+      // Ensure an admin profile always exists
+      ensureAdmin().catch((error) =>
+        logger.error('Failed to ensure admin profile', error)
+      );
+
+      // Notify bot users once per new app version (production only)
+      if (env.NODE_ENV === 'production') {
+        runUpdateNotifier();
+      }
     });
   } catch (error) {
     logger.error('Failed to start server', error);
