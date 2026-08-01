@@ -24,9 +24,11 @@ import encryptionRoutes from './modules/encryption/encryption.routes';
 import notificationRoutes from './modules/notifications/notifications.routes';
 import installmentsRoutes from './modules/installments/installments.routes';
 import reputationRoutes from './modules/reputation/reputation.routes';
+import galleryRoutes from './modules/gallery/gallery.routes';
 import { swaggerSpec, swaggerUi } from './config/swagger';
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Security middleware
 app.use(helmet({
@@ -68,6 +70,7 @@ app.use('/api/encryption', encryptionRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/installments', installmentsRoutes);
 app.use('/api/reputation', reputationRoutes);
+app.use('/api/gallery', galleryRoutes);
 
 // 404 handler
 app.use((_req, res) => {

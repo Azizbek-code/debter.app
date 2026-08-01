@@ -35,6 +35,9 @@ router.get('/qr-link', controller.getQRDeepLink);
 router.get('/linked-debtors', controller.getLinkedDebtors);
 router.put('/link-customer/:linkId', controller.linkDebtorToCustomer);
 
+// Send portal link via SMS/Telegram
+router.post('/send-link/:customerId', controller.sendPortalLink);
+
 // Token management
 router.post('/tokens/:customerId', validate(generateTokenSchema, 'full'), controller.generateToken);
 router.get('/tokens/:customerId', controller.getTokens);

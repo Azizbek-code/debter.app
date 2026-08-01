@@ -117,4 +117,41 @@ export class AuthController {
       next(error);
     }
   }
+
+  async phoneRegister(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await authService.registerWithPhone(req.body);
+      api.success(res, { message: result.message, data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async phoneConfirm(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await authService.confirmPhoneRegistration(req.body);
+      api.created(res, { message: 'Ro\'yxatdan o\'tish muvaffaqiyatli', data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async requestPhoneOTP(req: Request, res: Response, next: NextFunction) {
+    try {
+      await authService.requestPhoneOTP(req.body.phone);
+      api.success(res, { message: 'Tasdiqlash kodi SMS orqali yuborildi' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async verifyPhoneOTP(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { phone, code } = req.body;
+      const result = await authService.verifyPhoneOTPCode(phone, code);
+      api.success(res, { message: 'Kirish muvaffaqiyatli', data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

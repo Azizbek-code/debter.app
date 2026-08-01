@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { CustomersService } from './customers.service';
 import { incrementUsage } from '../subscription/subscription.service';
+import { notifyDebtorInvite } from '../../utils/debtorNotify';
 import * as api from '../../utils/apiResponse';
 
 const customersService = new CustomersService();
@@ -50,6 +51,34 @@ export class CustomersController {
     try {
       await customersService.delete(req.user!.userId, req.params.id as string);
       api.success(res, { message: 'Mijoz o\'chirildi' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async invite(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = req.params.id as string;
+      const customer = await customersService.getById(req.user!.userId, customerId);
+
+      const result = await notifyDebtorInvite({
+        ownerId: req.user!.userId,
+        customerId,
+        customerName: customer.name,
+        customerPhone: customer.phone,
+      });
+
+      if (result.success) {
+        api.success(res, {
+          message: `Taklif ${result.channel} orqali yuborildi`,
+          data: result,
+        });
+      } else {
+        api.success(res, {
+          message: 'Taklif yuborib bo\'lmadi. Mijozning telefon raqami yoki Telegram bog\'lanmasi yo\'q.',
+          data: result,
+        });
+      }
     } catch (error) {
       next(error);
     }

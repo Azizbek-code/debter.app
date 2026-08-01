@@ -120,6 +120,21 @@ export class AIController {
     }
   }
 
+  async chatSync(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { message } = req.body;
+      const stream = await aiService.chat(req.user!.userId, message);
+      let reply = '';
+      for await (const chunk of stream) {
+        const content = chunk.choices[0]?.delta?.content;
+        if (content) reply += content;
+      }
+      api.success(res, { data: { reply } });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async generateReminder(req: Request, res: Response, next: NextFunction) {
     try {
       const text = await aiService.generateReminderText(req.body);

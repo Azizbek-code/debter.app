@@ -1,0 +1,20 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model LedgerImage {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  customerId String?  @map("customer_id")
+  imageUrl   String   @map("image_url")
+  imageKey   String   @map("image_key")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([userId, customerId])
+  @@map("ledger_images")
+}

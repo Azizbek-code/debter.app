@@ -3,9 +3,10 @@ import { query } from '../../config/database';
 import { env } from '../../config/env';
 import { hashPassword, comparePassword } from '../../utils/hash';
 import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from '../../utils/jwt';
-import { generateOTP, saveOTP, verifyOTP } from '../../utils/otp';
+import { generateOTP, saveOTP, verifyOTP, sendPhoneOTP, verifyPhoneOTP } from '../../utils/otp';
 import { sendOTPEmail, sendPasswordResetEmail } from '../../utils/email';
 import { Profile, AuthTokens, TelegramLoginData } from './auth.types';
+import { logger } from '../../utils/logger';
 
 export class AuthService {
   async register(data: {
@@ -25,9 +26,9 @@ export class AuthService {
 
     const result = await query(
       `INSERT INTO profiles (email, password_hash, full_name, phone, role, language, encryption_enabled)
-       VALUES ($1, $2, $3, $4, $5, $6, true)
+       VALUES ($1, $2, $3, $4, $5, $6, false)
        RETURNING id, email, full_name, phone, role, language, created_at`,
-      [data.email, password_hash, data.full_name, data.phone || null, data.role || 'shop_owner', data.language || 'uz']
+      [data.email, password_hash, data.full_name, data.phone || null, data.role || 'shop_owner', data.language || 'ru']
     );
 
     const user = result.rows[0];
@@ -119,6 +120,114 @@ export class AuthService {
     await query('UPDATE profiles SET refresh_token = $1 WHERE id = $2', [tokens.refresh_token, user.id]);
 
     return { user, tokens };
+  }
+
+  async requestPhoneOTP(phone: string): Promise<void> {
+    const normalizedPhone = this.normalizePhone(phone);
+    const result = await query('SELECT id FROM profiles WHERE phone = $1', [normalizedPhone]);
+    if (result.rows.length === 0) {
+      throw Object.assign(new Error('Bu telefon raqam ro\'yxatdan o\'tmagan'), { statusCode: 404 });
+    }
+
+    const sent = await sendPhoneOTP(normalizedPhone);
+    if (!sent) {
+      throw Object.assign(new Error('SMS yuborishda xatolik'), { statusCode: 502 });
+    }
+  }
+
+  async verifyPhoneOTPCode(phone: string, code: string): Promise<{ user: Partial<Profile>; tokens: AuthTokens }> {
+    const normalizedPhone = this.normalizePhone(phone);
+    const isValid = await verifyPhoneOTP(normalizedPhone, code);
+    if (!isValid) {
+      throw Object.assign(new Error('Noto\'g\'ri yoki muddati o\'tgan kod'), { statusCode: 400 });
+    }
+
+    const result = await query(
+      'SELECT id, email, full_name, role, language, phone FROM profiles WHERE phone = $1',
+      [normalizedPhone]
+    );
+
+    if (result.rows.length === 0) {
+      throw Object.assign(new Error('Foydalanuvchi topilmadi'), { statusCode: 404 });
+    }
+
+    const user = result.rows[0];
+    const tokens = this.generateTokens(user.id, user.role);
+    await query('UPDATE profiles SET refresh_token = $1 WHERE id = $2', [tokens.refresh_token, user.id]);
+
+    return { user, tokens };
+  }
+
+  async registerWithPhone(data: {
+    phone: string;
+    full_name: string;
+    password?: string;
+    role?: string;
+    language?: string;
+  }): Promise<{ success: boolean; message: string }> {
+    const normalizedPhone = this.normalizePhone(data.phone);
+
+    const existing = await query('SELECT id FROM profiles WHERE phone = $1', [normalizedPhone]);
+    if (existing.rows.length > 0) {
+      throw Object.assign(new Error('Bu telefon raqam allaqachon ro\'yxatdan o\'tgan'), { statusCode: 409 });
+    }
+
+    const sent = await sendPhoneOTP(normalizedPhone);
+    if (!sent) {
+      throw Object.assign(new Error('SMS yuborishda xatolik'), { statusCode: 502 });
+    }
+
+    return { success: true, message: 'Tasdiqlash kodi yuborildi' };
+  }
+
+  async confirmPhoneRegistration(data: {
+    phone: string;
+    code: string;
+    full_name: string;
+    password?: string;
+    role?: string;
+    language?: string;
+  }): Promise<{ user: Partial<Profile>; tokens: AuthTokens }> {
+    const normalizedPhone = this.normalizePhone(data.phone);
+
+    const isValid = await verifyPhoneOTP(normalizedPhone, data.code);
+    if (!isValid) {
+      throw Object.assign(new Error('Noto\'g\'ri yoki muddati o\'tgan kod'), { statusCode: 400 });
+    }
+
+    const existing = await query('SELECT id FROM profiles WHERE phone = $1', [normalizedPhone]);
+    if (existing.rows.length > 0) {
+      throw Object.assign(new Error('Bu telefon raqam allaqachon ro\'yxatdan o\'tgan'), { statusCode: 409 });
+    }
+
+    const email = `phone_${normalizedPhone}@debter.app`;
+    const password_hash = data.password
+      ? await hashPassword(data.password)
+      : await hashPassword(crypto.randomBytes(32).toString('hex'));
+
+    const result = await query(
+      `INSERT INTO profiles (email, password_hash, full_name, phone, role, language, encryption_enabled)
+       VALUES ($1, $2, $3, $4, $5, $6, false)
+       RETURNING id, email, full_name, phone, role, language, created_at`,
+      [email, password_hash, data.full_name, normalizedPhone, data.role || 'shop_owner', data.language || 'uz']
+    );
+
+    const user = result.rows[0];
+    const tokens = this.generateTokens(user.id, user.role);
+    await query('UPDATE profiles SET refresh_token = $1 WHERE id = $2', [tokens.refresh_token, user.id]);
+
+    return { user, tokens };
+  }
+
+  private normalizePhone(phone: string): string {
+    let normalized = phone.replace(/[\s\-\+\(\)]/g, '');
+    if (normalized.startsWith('8') && normalized.length === 9) {
+      normalized = '998' + normalized;
+    }
+    if (!normalized.startsWith('998')) {
+      normalized = '998' + normalized;
+    }
+    return normalized;
   }
 
   async telegramLogin(data: TelegramLoginData): Promise<{ user: Partial<Profile>; tokens: AuthTokens }> {

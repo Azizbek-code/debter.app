@@ -14,6 +14,10 @@ import {
   resetPasswordRequestSchema,
   resetPasswordSchema,
   telegramLoginSchema,
+  phoneRegisterSchema,
+  phoneConfirmSchema,
+  phoneOtpRequestSchema,
+  phoneOtpVerifySchema,
 } from './auth.schema';
 
 const router = Router();
@@ -28,6 +32,12 @@ router.post('/otp/verify', validate(otpVerifySchema), controller.verifyOTP);
 router.post('/telegram-login', validate(telegramLoginSchema), controller.telegramLogin);
 router.post('/password-reset/request', authLimiter, validate(resetPasswordRequestSchema), controller.requestPasswordReset);
 router.post('/password-reset/confirm', validate(resetPasswordSchema), controller.resetPassword);
+
+// Phone-based auth (SMS OTP)
+router.post('/phone/register', authLimiter, validate(phoneRegisterSchema), controller.phoneRegister);
+router.post('/phone/confirm', validate(phoneConfirmSchema), controller.phoneConfirm);
+router.post('/phone/otp/request', otpLimiter, validate(phoneOtpRequestSchema), controller.requestPhoneOTP);
+router.post('/phone/otp/verify', validate(phoneOtpVerifySchema), controller.verifyPhoneOTP);
 
 // Protected routes
 router.post('/logout', authenticate, controller.logout);

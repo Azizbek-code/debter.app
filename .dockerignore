@@ -1,11 +1,14 @@
 node_modules
 dist
 .env
+.env.local
 uploads/*
 logs/*
-mobile
-admin
-tma
 .git
 .github
+certbot
+nginx-ssl.conf
+setup-server.sh
+setup-ssl.sh
+deploy.sh
 *.md

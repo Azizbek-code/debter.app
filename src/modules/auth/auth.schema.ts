@@ -58,3 +58,29 @@ export const telegramLoginSchema = z.object({
   auth_date: z.number(),
   hash: z.string(),
 });
+
+export const phoneRegisterSchema = z.object({
+  phone: z.string().min(9, 'Telefon raqam kamida 9 ta raqam bo\'lishi kerak'),
+  full_name: z.string().min(2, 'Ism kamida 2 ta belgi bo\'lishi kerak'),
+  password: z.string().min(8).optional(),
+  role: z.enum(['shop_owner', 'cashier', 'manager']).default('shop_owner'),
+  language: z.string().default('uz'),
+});
+
+export const phoneConfirmSchema = z.object({
+  phone: z.string().min(9, 'Telefon raqam kamida 9 ta raqam bo\'lishi kerak'),
+  code: z.string().length(6, 'Kod 6 ta raqamdan iborat bo\'lishi kerak'),
+  full_name: z.string().min(2, 'Ism kamida 2 ta belgi bo\'lishi kerak'),
+  password: z.string().min(8).optional(),
+  role: z.enum(['shop_owner', 'cashier', 'manager']).default('shop_owner'),
+  language: z.string().default('uz'),
+});
+
+export const phoneOtpRequestSchema = z.object({
+  phone: z.string().min(9, 'Telefon raqam kamida 9 ta raqam bo\'lishi kerak'),
+});
+
+export const phoneOtpVerifySchema = z.object({
+  phone: z.string().min(9, 'Telefon raqam kamida 9 ta raqam bo\'lishi kerak'),
+  code: z.string().length(6, 'Kod 6 ta raqamdan iborat bo\'lishi kerak'),
+});

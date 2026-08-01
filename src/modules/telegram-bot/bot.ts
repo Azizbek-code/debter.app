@@ -1,9 +1,11 @@
 import { Express, Request, Response } from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { query } from '../../config/database';
 import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
+import { hashPassword } from '../../utils/hash';
 import { chatCompletion, transcribeAudio } from '../ai/groq.client';
 import {
   sendTelegramMessage,
@@ -108,6 +110,12 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
         break;
       case '/yordam':
         await handleHelpCommand(message);
+        break;
+      case '/register':
+        await handleRegisterCommand(message);
+        break;
+      case '/hisobim':
+        await handleMyAccountCommand(message);
         break;
       default:
         await sendTelegramMessage(chatId, 'Noma\'lum buyruq. /yordam buyrug\'ini yuboring.');
@@ -452,8 +460,11 @@ async function handleHelpCommand(message: TelegramMessage): Promise<void> {
     `🤖 <b>Debter AI Bot - Yordam</b>\n\n` +
     `<b>Buyruqlar:</b>\n` +
     `/start — Botni boshlash va hisobni bog'lash\n` +
+    `/register — Ro'yxatdan o'tish (do'kon egasi sifatida)\n` +
     `/qarz — Umumiy qarz holati\n` +
     `/mijozlar — Eng ko'p qarzdorlar (Top 5)\n` +
+    `/mening_qarzim — Sizning qarzlaringiz (mijoz sifatida)\n` +
+    `/hisobim — Hisob ma'lumotlari\n` +
     `/yordam — Ushbu yordam xabari\n\n` +
     `<b>AI yordamchi:</b>\n` +
     `Menga oddiy matnda savol yozing:\n` +
@@ -463,6 +474,127 @@ async function handleHelpCommand(message: TelegramMessage): Promise<void> {
     `<b>Ovozli xabar:</b>\n` +
     `Ovozli xabar yuboring — men uni tanib, qayta ishlayman.\n\n` +
     `📱 To'liq imkoniyatlar: debter.app`
+  );
+}
+
+/**
+ * /register command — register as shop owner directly from bot
+ */
+async function handleRegisterCommand(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+  const firstName = message.from.first_name;
+  const lastName = message.from.last_name;
+  const fullName = [firstName, lastName].filter(Boolean).join(' ');
+
+  // Check if already registered
+  const existing = await query(
+    'SELECT id FROM profiles WHERE telegram_id = $1',
+    [telegramId]
+  );
+
+  if (existing.rows.length > 0) {
+    await sendTelegramMessage(
+      chatId,
+      '✅ Siz allaqachon ro\'yxatdan o\'tgansiz!\n\n' +
+      '/qarz — Qarz holatini ko\'rish\n' +
+      '/hisobim — Hisob ma\'lumotlari'
+    );
+    return;
+  }
+
+  // Register new user via Telegram
+  const email = `tg_${telegramId}@debter.app`;
+  const randomPassword = crypto.randomBytes(32).toString('hex');
+  const hashedPassword = await hashPassword(randomPassword);
+
+  const result = await query(
+    `INSERT INTO profiles (email, password_hash, full_name, telegram_id, role, language, encryption_enabled)
+     VALUES ($1, $2, $3, $4, 'shop_owner', 'uz', false)
+     ON CONFLICT (email) DO NOTHING
+     RETURNING id, email, full_name, role`,
+    [email, hashedPassword, fullName, telegramId]
+  );
+
+  if (result.rows.length === 0) {
+    await sendTelegramMessage(
+      chatId,
+      '⚠️ Ro\'yxatdan o\'tishda xatolik. Iltimos, /start buyrug\'ini yuboring.'
+    );
+    return;
+  }
+
+  await sendTelegramMessage(
+    chatId,
+    `🎉 <b>Tabriklaymiz, ${fullName}!</b>\n\n` +
+    `Siz Debter tizimida muvaffaqiyatli ro'yxatdan o'tdingiz.\n\n` +
+    `<b>Sizning imkoniyatlaringiz:</b>\n` +
+    `• Mijozlar (qarzdorlar) qo'shish\n` +
+    `• Qarzlarni yozib borish\n` +
+    `• SMS va Telegram orqali eslatmalar\n` +
+    `• AI yordamchi\n\n` +
+    `<b>Keyingi qadamlar:</b>\n` +
+    `1. Debter ilovasiga kiring: debter.app\n` +
+    `2. Yoki shu bot orqali savol bering\n\n` +
+    `Buyruqlar: /qarz, /mijozlar, /yordam`
+  );
+}
+
+/**
+ * /hisobim command — show account info
+ */
+async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+
+  const user = await query(
+    `SELECT id, email, full_name, phone, role, business_name, language, created_at
+     FROM profiles WHERE telegram_id = $1`,
+    [telegramId]
+  );
+
+  if (user.rows.length === 0) {
+    await sendTelegramMessage(
+      chatId,
+      '❌ Hisob topilmadi.\n\n/register — Ro\'yxatdan o\'tish\n/start — Boshlash'
+    );
+    return;
+  }
+
+  const profile = user.rows[0];
+  const botUsername = process.env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+  const qrLink = `https://t.me/${botUsername}?start=shop_${profile.id}`;
+
+  const stats = await query(
+    `SELECT
+      COUNT(DISTINCT c.id) as customers_count,
+      COALESCE(SUM(CASE WHEN t.type = 'debt' THEN t.amount ELSE 0 END), 0) as total_debt,
+      COALESCE(SUM(CASE WHEN t.type = 'payment' THEN t.amount ELSE 0 END), 0) as total_paid
+     FROM customers c
+     LEFT JOIN transactions t ON t.customer_id = c.id AND t.owner_id = $1
+     WHERE c.owner_id = $1 AND c.deleted_at IS NULL`,
+    [profile.id]
+  );
+
+  const s = stats.rows[0];
+  const outstanding = parseFloat(s.total_debt) - parseFloat(s.total_paid);
+
+  await sendTelegramMessage(
+    chatId,
+    `👤 <b>Hisob ma'lumotlari</b>\n\n` +
+    `<b>Ism:</b> ${profile.full_name}\n` +
+    `<b>Telefon:</b> ${profile.phone || 'kiritilmagan'}\n` +
+    `<b>Biznes:</b> ${profile.business_name || 'kiritilmagan'}\n` +
+    `<b>Rol:</b> ${profile.role}\n` +
+    `<b>Til:</b> ${profile.language || 'uz'}\n\n` +
+    `📊 <b>Statistika:</b>\n` +
+    `👥 Mijozlar: ${s.customers_count}\n` +
+    `💰 Jami qarz: ${formatAmount(parseFloat(s.total_debt))}\n` +
+    `✅ To'langan: ${formatAmount(parseFloat(s.total_paid))}\n` +
+    `📍 Qoldiq: ${formatAmount(outstanding)}\n\n` +
+    `🔗 <b>QR link (mijozlar uchun):</b>\n` +
+    `<code>${qrLink}</code>\n\n` +
+    `Bu linkni QR kodga aylantiring — mijozlaringiz skanerlaydi va bot orqali qarzlarini ko'radi.`
   );
 }
 

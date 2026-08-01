@@ -14,6 +14,7 @@ router.get('/', controller.list);
 router.get('/:id', controller.getById);
 router.post('/', validate(createCustomerSchema), requireLimit('customers_count'), controller.create);
 router.put('/:id', validate(updateCustomerSchema), controller.update);
+router.post('/:id/invite', controller.invite);
 router.delete('/:id', controller.delete);
 
 export default router;

@@ -1,4 +1,7 @@
 import { query } from '../../config/database';
+import { sendTelegramReminder, sendTelegramMessage } from '../telegram-bot/bot.service';
+import { sendSMS } from '../../utils/sms';
+import { logger } from '../../utils/logger';
 
 export class RemindersService {
   async list(ownerId: string, filters: { status?: string; customer_id?: string; page?: number; limit?: number }) {
@@ -77,19 +80,61 @@ export class RemindersService {
   }
 
   async send(ownerId: string, reminderId: string) {
-    const result = await query(
-      `UPDATE reminders SET status = 'sent', sent_at = NOW()
-       WHERE id = $1 AND owner_id = $2 AND status = 'pending'
-       RETURNING *`,
+    const reminderData = await query(
+      `SELECT r.*, c.phone as customer_phone, c.name as customer_name,
+              dtl.telegram_id as customer_telegram_id, dtl.chat_id as customer_chat_id,
+              p.telegram_id as owner_telegram_id
+       FROM reminders r
+       JOIN customers c ON c.id = r.customer_id
+       JOIN profiles p ON p.id = r.owner_id
+       LEFT JOIN debtor_telegram_links dtl ON dtl.customer_id = c.id AND dtl.owner_id = r.owner_id
+       WHERE r.id = $1 AND r.owner_id = $2 AND r.status = 'pending'`,
       [reminderId, ownerId]
     );
 
-    if (result.rows.length === 0) {
+    if (reminderData.rows.length === 0) {
       throw Object.assign(new Error('Eslatma topilmadi yoki allaqachon yuborilgan'), { statusCode: 404 });
     }
 
-    // TODO: Integrate actual WhatsApp/Telegram/SMS sending here
-    return result.rows[0];
+    const reminder = reminderData.rows[0];
+    let sent = false;
+
+    switch (reminder.channel) {
+      case 'telegram': {
+        const telegramId = reminder.customer_telegram_id || reminder.customer_chat_id || reminder.owner_telegram_id;
+        if (telegramId) {
+          await sendTelegramReminder(telegramId, reminder.message, reminder.id);
+          sent = true;
+        } else {
+          throw Object.assign(new Error('Telegram ID topilmadi. Mijoz bot bilan bog\'lanmagan.'), { statusCode: 400 });
+        }
+        break;
+      }
+      case 'sms': {
+        const phone = reminder.customer_phone;
+        if (!phone) {
+          throw Object.assign(new Error('Mijozning telefon raqami yo\'q'), { statusCode: 400 });
+        }
+        const smsResult = await sendSMS(phone, reminder.message);
+        if (!smsResult.success) {
+          throw Object.assign(new Error('SMS yuborishda xatolik'), { statusCode: 502 });
+        }
+        sent = true;
+        break;
+      }
+      default:
+        throw Object.assign(new Error(`"${reminder.channel}" kanali hali qo'llab-quvvatlanmaydi`), { statusCode: 400 });
+    }
+
+    if (sent) {
+      const result = await query(
+        `UPDATE reminders SET status = 'sent', sent_at = NOW()
+         WHERE id = $1 AND owner_id = $2
+         RETURNING *`,
+        [reminderId, ownerId]
+      );
+      return result.rows[0];
+    }
   }
 
   async cancel(ownerId: string, reminderId: string) {

@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
 import * as debtorService from './debtor.service';
 import { query } from '../../config/database';
+import { sendSMS } from '../../utils/sms';
+import { sendTelegramMessage } from '../telegram-bot/bot.service';
 import { success, error, notFound } from '../../utils/apiResponse';
+import { logger } from '../../utils/logger';
 
 // === Owner-side endpoints (manage debtor access) ===
 
@@ -158,6 +161,77 @@ export async function debtorSubmitDispute(req: Request, res: Response) {
     success(res, { message: 'Nizo yuborildi', data: dispute });
   } catch (err: any) {
     error(res, err.message, 500);
+  }
+}
+
+// === Send portal link via SMS/Telegram ===
+
+export async function sendPortalLink(req: Request, res: Response) {
+  try {
+    const customerId = req.params.customerId as string;
+    const ownerId = req.user!.userId;
+    const { channel } = req.body;
+
+    const token = await debtorService.generateAccessToken(ownerId, customerId);
+    const frontendUrl = process.env.FRONTEND_URL || 'https://debter.app';
+    const portalLink = `${frontendUrl}/debtor/${token.token}`;
+
+    const customerData = await query(
+      `SELECT c.name, c.phone,
+              dtl.chat_id as telegram_chat_id, dtl.telegram_id,
+              p.business_name, p.full_name as shop_name
+       FROM customers c
+       JOIN profiles p ON p.id = $1
+       LEFT JOIN debtor_telegram_links dtl ON dtl.customer_id = c.id AND dtl.owner_id = $1
+       WHERE c.id = $2 AND c.owner_id = $1`,
+      [ownerId, customerId]
+    );
+
+    if (customerData.rows.length === 0) {
+      return notFound(res, 'Mijoz topilmadi');
+    }
+
+    const customer = customerData.rows[0];
+    const shopName = customer.business_name || customer.shop_name;
+
+    if (channel === 'telegram') {
+      const chatId = customer.telegram_chat_id || customer.telegram_id;
+      if (!chatId) {
+        return error(res, 'Mijoz Telegram bot bilan bog\'lanmagan', 400);
+      }
+
+      await sendTelegramMessage(
+        chatId,
+        `📋 <b>${shopName}</b>\n\n` +
+        `Sizning shaxsiy qarz portalingiz:\n` +
+        `${portalLink}\n\n` +
+        `Bu link orqali:\n` +
+        `• Qarzlaringizni ko'rishingiz\n` +
+        `• To'lov so'rovi yuborishingiz\n` +
+        `• Nizo bildirishingiz mumkin`
+      );
+
+      return success(res, { message: 'Link Telegram orqali yuborildi', data: { link: portalLink, channel: 'telegram' } });
+    }
+
+    if (channel === 'sms') {
+      if (!customer.phone) {
+        return error(res, 'Mijozning telefon raqami yo\'q', 400);
+      }
+
+      const smsMessage = `${shopName}: Qarzlaringizni ko'rish uchun: ${portalLink}`;
+      const smsResult = await sendSMS(customer.phone, smsMessage);
+
+      if (!smsResult.success) {
+        return error(res, 'SMS yuborishda xatolik', 502);
+      }
+
+      return success(res, { message: 'Link SMS orqali yuborildi', data: { link: portalLink, channel: 'sms' } });
+    }
+
+    return error(res, 'Channel "telegram" yoki "sms" bo\'lishi kerak', 400);
+  } catch (err: any) {
+    error(res, err.message, err.statusCode || 500);
   }
 }
 

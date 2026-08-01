@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { DebtsService } from './debts.service';
 import { incrementUsage } from '../subscription/subscription.service';
+import { notifyDebtorOnTransaction } from '../../utils/debtorNotify';
 import * as api from '../../utils/apiResponse';
 
 const debtsService = new DebtsService();
@@ -32,6 +33,15 @@ export class DebtsController {
     try {
       const debt = await debtsService.create(req.user!.userId, req.body);
       await incrementUsage(req.user!.userId, 'transactions_count');
+
+      notifyDebtorOnTransaction({
+        ownerId: req.user!.userId,
+        customerId: req.body.customer_id,
+        amount: req.body.amount,
+        type: 'debt',
+        description: req.body.description,
+      });
+
       api.created(res, { message: 'Qarz yaratildi', data: debt });
     } catch (error) {
       next(error);
@@ -42,6 +52,15 @@ export class DebtsController {
     try {
       const payment = await debtsService.addPaymentForCustomer(req.user!.userId, req.body);
       await incrementUsage(req.user!.userId, 'transactions_count');
+
+      notifyDebtorOnTransaction({
+        ownerId: req.user!.userId,
+        customerId: req.body.customer_id,
+        amount: req.body.amount,
+        type: 'payment',
+        description: req.body.description,
+      });
+
       api.created(res, { message: 'To\'lov qo\'shildi', data: payment });
     } catch (error) {
       next(error);

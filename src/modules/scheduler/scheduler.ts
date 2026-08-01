@@ -51,11 +51,13 @@ export function startScheduler(): void {
 async function processPendingReminders(): Promise<void> {
   const pendingReminders = await query(
     `SELECT r.id, r.owner_id, r.customer_id, r.debt_id, r.channel, r.message, r.scheduled_time,
-            c.name as customer_name, c.phone as customer_phone, c.telegram_id as customer_telegram_id,
+            c.name as customer_name, c.phone as customer_phone,
+            dtl.telegram_id as customer_telegram_id,
             p.telegram_id as owner_telegram_id
      FROM reminders r
      JOIN customers c ON c.id = r.customer_id
      JOIN profiles p ON p.id = r.owner_id
+     LEFT JOIN debtor_telegram_links dtl ON dtl.customer_id = c.id AND dtl.owner_id = r.owner_id
      WHERE r.status = 'pending' AND r.scheduled_time <= NOW()
      ORDER BY r.scheduled_time ASC
      LIMIT 50`
