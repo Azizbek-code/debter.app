@@ -2,7 +2,6 @@ import app from './app';
 import { env } from './config/env';
 import { pool } from './config/database';
 import { logger } from './utils/logger';
-import { setupTelegramBot } from './modules/telegram-bot/bot';
 import { startScheduler } from './modules/scheduler/scheduler';
 
 const PORT = parseInt(env.PORT);
@@ -12,9 +11,6 @@ async function start() {
     // Test database connection
     await pool.query('SELECT NOW()');
     logger.info('Database connected successfully');
-
-    // Setup Telegram bot webhook
-    setupTelegramBot(app);
 
     app.listen(PORT, '0.0.0.0', () => {
       logger.info(`Server running on port ${PORT} in ${env.NODE_ENV} mode`);

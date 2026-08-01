@@ -26,6 +26,7 @@ import installmentsRoutes from './modules/installments/installments.routes';
 import reputationRoutes from './modules/reputation/reputation.routes';
 import galleryRoutes from './modules/gallery/gallery.routes';
 import { swaggerSpec, swaggerUi } from './config/swagger';
+import { setupTelegramBot } from './modules/telegram-bot/bot';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -71,6 +72,9 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/installments', installmentsRoutes);
 app.use('/api/reputation', reputationRoutes);
 app.use('/api/gallery', galleryRoutes);
+
+// Telegram bot webhook (must be before 404 handler)
+setupTelegramBot(app);
 
 // 404 handler
 app.use((_req, res) => {
