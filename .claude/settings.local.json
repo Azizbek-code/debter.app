@@ -101,7 +101,10 @@
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
       "Bash(git push *)",
-      "Bash(git remote *)"
+      "Bash(git remote *)",
+      "Bash(ssh-keygen *)",
+      "Bash(ssh -T git@github.com)",
+      "Bash(grep -E \"\\(app|index|server\\)\\\\.ts$\")"
     ]
   }
 }

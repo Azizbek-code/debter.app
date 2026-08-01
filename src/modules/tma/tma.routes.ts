@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { TmaController } from './tma.controller';
-import { authenticateTMA } from '../../middleware/telegramWebApp';
+import { authenticate } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import { syncSchema } from './tma.schema';
 import { tmaGeneralLimiter, tmaSyncLimiter } from '../../middleware/tmaRateLimiter';
@@ -8,7 +8,7 @@ import { tmaGeneralLimiter, tmaSyncLimiter } from '../../middleware/tmaRateLimit
 const router = Router();
 const controller = new TmaController();
 
-router.use(authenticateTMA);
+router.use(authenticate);
 router.use(tmaGeneralLimiter);
 
 router.post('/init', controller.init);

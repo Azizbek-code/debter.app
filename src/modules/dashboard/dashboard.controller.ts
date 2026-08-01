@@ -10,7 +10,7 @@ export class DashboardController {
   async getTmaDashboard(req: Request, res: Response, next: NextFunction) {
     try {
       const stats = await dashboardService.getTmaDashboard(req.user!.userId);
-      res.json(stats);
+      api.success(res, { data: stats });
     } catch (error) {
       next(error);
     }
