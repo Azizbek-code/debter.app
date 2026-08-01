@@ -98,11 +98,21 @@ CREATE TABLE debtor_disputes (
 );
 
 -- Insert default subscription plans
+-- Idempotent: re-running syncs plan data instead of failing on the unique name.
 INSERT INTO subscription_plans (name, display_name, price_monthly, price_yearly, max_customers, max_transactions_monthly, max_ai_calls_monthly, features, sort_order) VALUES
-('free', 'Bepul', 0, 0, 5, 50, 0, '["manual_entry", "basic_reports"]', 1),
+('free', 'Bepul', 0, 0, 5, 50, 10, '["manual_entry", "basic_reports"]', 1),
 ('basic', 'Asosiy', 29000, 290000, 50, 500, 50, '["manual_entry", "basic_reports", "ai_voice", "ai_receipt_scan", "reminders", "export"]', 2),
 ('pro', 'Professional', 69000, 690000, -1, -1, 200, '["manual_entry", "basic_reports", "ai_voice", "ai_receipt_scan", "ai_ledger_scan", "ai_chat", "reminders", "export", "analytics", "debtor_portal"]', 3),
-('business', 'Biznes', 149000, 1490000, -1, -1, -1, '["manual_entry", "basic_reports", "ai_voice", "ai_receipt_scan", "ai_ledger_scan", "ai_chat", "reminders", "export", "analytics", "debtor_portal", "multi_branch", "team_management", "priority_support"]', 4);
+('business', 'Biznes', 149000, 1490000, -1, -1, -1, '["manual_entry", "basic_reports", "ai_voice", "ai_receipt_scan", "ai_ledger_scan", "ai_chat", "reminders", "export", "analytics", "debtor_portal", "multi_branch", "team_management", "priority_support"]', 4)
+ON CONFLICT (name) DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  price_monthly = EXCLUDED.price_monthly,
+  price_yearly = EXCLUDED.price_yearly,
+  max_customers = EXCLUDED.max_customers,
+  max_transactions_monthly = EXCLUDED.max_transactions_monthly,
+  max_ai_calls_monthly = EXCLUDED.max_ai_calls_monthly,
+  features = EXCLUDED.features,
+  sort_order = EXCLUDED.sort_order;
 
 -- Indexes
 CREATE INDEX idx_subscriptions_user_id ON subscriptions(user_id);
