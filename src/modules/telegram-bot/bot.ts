@@ -152,6 +152,7 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
   );
 
   if (existing.rows.length > 0) {
+    const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
     await sendTelegramMessage(
       chatId,
       `Assalomu alaykum, <b>${existing.rows[0].full_name || firstName}</b>! 👋\n\n` +
@@ -161,7 +162,14 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
       `/mijozlar — Eng ko'p qarzdorlar\n` +
       `/mening_qarzim — Sizning qarzlaringiz (mijoz sifatida)\n` +
       `/yordam — Yordam\n\n` +
-      `Yoki menga savol yozing — AI yordamchi sifatida javob beraman.`
+      `Yoki menga savol yozing — AI yordamchi sifatida javob beraman.`,
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '📱 Debter ilovasini ochish', web_app: { url: webAppUrl } }],
+          ],
+        },
+      }
     );
     return;
   }
@@ -183,20 +191,54 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
     return;
   }
 
-  // New user — link account
-  await sendTelegramMessage(
-    chatId,
-    `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
-    `Men <b>Debter AI</b> — qarz va to'lovlarni boshqarish yordamchisiman.\n\n` +
-    `🏪 <b>Do'kon egasi</b> bo'lsangiz:\n` +
-    `Debter ilovasida Telegram ID'ingizni kiriting:\n` +
-    `<code>${telegramId}</code>\n\n` +
-    `👤 <b>Mijoz</b> bo'lsangiz:\n` +
-    `Do'kon egasining QR kodini skanerlang — qarzlaringizni shu yerdan ko'rasiz.\n\n` +
-    `Buyruqlar:\n` +
-    `/mening_qarzim — Qarzlaringizni ko'rish\n` +
-    `/yordam — Yordam`
+  // New user — auto-register as shop owner
+  const email = `tg_${telegramId}@debter.app`;
+  const randomPassword = crypto.randomBytes(32).toString('hex');
+  const hashedPassword = await hashPassword(randomPassword);
+
+  const result = await query(
+    `INSERT INTO profiles (email, password_hash, full_name, telegram_id, role, language, encryption_enabled)
+     VALUES ($1, $2, $3, $4, 'shop_owner', 'uz', false)
+     ON CONFLICT (email) DO UPDATE SET telegram_id = $4
+     RETURNING id, full_name, role`,
+    [email, hashedPassword, firstName, telegramId]
   );
+
+  if (result.rows.length > 0) {
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+    const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+
+    await sendTelegramMessage(
+      chatId,
+      `🎉 <b>Xush kelibsiz, ${firstName}!</b>\n\n` +
+      `Siz Debter tizimida avtomatik ro'yxatdan o'tdingiz.\n\n` +
+      `<b>Nima qila olasiz:</b>\n` +
+      `• 👥 Mijozlar (qarzdorlar) qo'shish\n` +
+      `• 💰 Qarz va to'lovlarni yozib borish\n` +
+      `• 🔔 SMS/Telegram eslatmalar yuborish\n` +
+      `• 🤖 AI yordamchi — ovozli va matnli\n` +
+      `• 📷 Chek/daftar skanerlash\n\n` +
+      `<b>Boshlash uchun:</b>\n` +
+      `Pastdagi "Debter" tugmasini bosing yoki buyruqlardan foydalaning:\n\n` +
+      `/qarz — Qarz holati\n` +
+      `/mijozlar — Qarzdorlar ro'yxati\n` +
+      `/hisobim — Hisob ma'lumotlari\n` +
+      `/yordam — To'liq yordam`,
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '📱 Debter ilovasini ochish', web_app: { url: webAppUrl } }],
+          ],
+        },
+      }
+    );
+  } else {
+    await sendTelegramMessage(
+      chatId,
+      `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
+      `Ro'yxatdan o'tishda xatolik yuz berdi. /register buyrug'ini yuboring.`
+    );
+  }
 }
 
 /**
