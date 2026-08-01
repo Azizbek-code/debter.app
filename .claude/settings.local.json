@@ -97,7 +97,11 @@
       "Bash(docker build *)",
       "Bash(docker run *)",
       "Bash(echo \"EXIT: $?\")",
-      "Bash(echo \"Exit: $?\")"
+      "Bash(echo \"Exit: $?\")",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(git push *)",
+      "Bash(git remote *)"
     ]
   }
 }
