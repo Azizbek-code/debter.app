@@ -31,6 +31,7 @@ interface TelegramMessage {
   chat: { id: number; type: string };
   text?: string;
   voice?: { file_id: string; duration: number };
+  contact?: { phone_number: string; first_name: string; last_name?: string; user_id?: number };
   date: number;
 }
 
@@ -104,6 +105,12 @@ export function setupTelegramBot(app: Express): void {
 async function handleMessage(message: TelegramMessage): Promise<void> {
   const chatId = message.chat.id.toString();
   const text = message.text?.trim();
+
+  // Handle contact sharing (registration)
+  if (message.contact) {
+    await handleContactMessage(message);
+    return;
+  }
 
   // Handle voice messages
   if (message.voice) {
@@ -213,39 +220,94 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
     return;
   }
 
-  // New user — auto-register as shop owner
+  // New user — ask for phone number to register
+  await sendTelegramMessage(
+    chatId,
+    `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
+    `<b>Debter</b> — qarz va to'lovlarni boshqarish tizimi.\n\n` +
+    `Ro'yxatdan o'tish uchun telefon raqamingizni ulashing 👇`,
+    {
+      reply_markup: {
+        keyboard: [[{ text: '📱 Telefon raqamni ulashish', request_contact: true }]],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+      },
+    }
+  );
+}
+
+/**
+ * Handle contact sharing — complete registration with phone number
+ */
+async function handleContactMessage(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+  const contact = message.contact!;
+  const firstName = contact.first_name || message.from.first_name;
+  const lastName = contact.last_name || message.from.last_name;
+  const fullName = [firstName, lastName].filter(Boolean).join(' ');
+  let phone = contact.phone_number;
+
+  // Normalize phone
+  if (!phone.startsWith('+')) phone = '+' + phone;
+
+  // Check if already registered
+  const existing = await query(
+    'SELECT id FROM profiles WHERE telegram_id = $1',
+    [telegramId]
+  );
+
+  if (existing.rows.length > 0) {
+    // Update phone if missing
+    await query(
+      'UPDATE profiles SET phone = COALESCE(NULLIF(phone, \'\'), $1) WHERE id = $2',
+      [phone, existing.rows[0].id]
+    );
+
+    const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+    await sendTelegramMessage(
+      chatId,
+      `✅ Raqamingiz saqlandi: <b>${phone}</b>\n\n` +
+      `Siz allaqachon ro'yxatdan o'tgansiz. Debter ilovasini oching:`,
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '📱 Debter ilovasini ochish', web_app: { url: webAppUrl } }],
+          ],
+        },
+      }
+    );
+    return;
+  }
+
+  // Register new user with phone
   const email = `tg_${telegramId}@debter.app`;
   const randomPassword = crypto.randomBytes(32).toString('hex');
   const hashedPassword = await hashPassword(randomPassword);
 
   const result = await query(
-    `INSERT INTO profiles (email, password_hash, full_name, telegram_id, role, language, encryption_enabled)
-     VALUES ($1, $2, $3, $4, 'shop_owner', 'uz', false)
-     ON CONFLICT (email) DO UPDATE SET telegram_id = $4
+    `INSERT INTO profiles (email, password_hash, full_name, phone, telegram_id, role, language, encryption_enabled)
+     VALUES ($1, $2, $3, $4, $5, 'shop_owner', 'uz', false)
+     ON CONFLICT (email) DO UPDATE SET telegram_id = $5, phone = $4
      RETURNING id, full_name, role`,
-    [email, hashedPassword, firstName, telegramId]
+    [email, hashedPassword, fullName, phone, telegramId]
   );
 
   if (result.rows.length > 0) {
-    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
     const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
 
+    // Remove keyboard
     await sendTelegramMessage(
       chatId,
-      `🎉 <b>Xush kelibsiz, ${firstName}!</b>\n\n` +
-      `Siz Debter tizimida avtomatik ro'yxatdan o'tdingiz.\n\n` +
+      `🎉 <b>Ro'yxatdan o'tdingiz, ${fullName}!</b>\n\n` +
+      `📱 Raqam: <b>${phone}</b>\n\n` +
       `<b>Nima qila olasiz:</b>\n` +
-      `• 👥 Mijozlar (qarzdorlar) qo'shish\n` +
-      `• 💰 Qarz va to'lovlarni yozib borish\n` +
-      `• 🔔 SMS/Telegram eslatmalar yuborish\n` +
-      `• 🤖 AI yordamchi — ovozli va matnli\n` +
-      `• 📷 Chek/daftar skanerlash\n\n` +
-      `<b>Boshlash uchun:</b>\n` +
-      `Pastdagi "Debter" tugmasini bosing yoki buyruqlardan foydalaning:\n\n` +
-      `/qarz — Qarz holati\n` +
-      `/mijozlar — Qarzdorlar ro'yxati\n` +
-      `/hisobim — Hisob ma'lumotlari\n` +
-      `/yordam — To'liq yordam`,
+      `• 👥 Mijozlar qo'shish va qarz yozish\n` +
+      `• 🎤 Ovozli buyruqlar ("Alidan 50 ming qarz")\n` +
+      `• 📷 Chek va daftar skanerlash\n` +
+      `• 🔔 Telegram orqali eslatma yuborish\n` +
+      `• 🤖 AI yordamchi\n\n` +
+      `Pastdagi tugmani bosib boshlang 👇`,
       {
         reply_markup: {
           inline_keyboard: [
@@ -257,8 +319,7 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
   } else {
     await sendTelegramMessage(
       chatId,
-      `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
-      `Ro'yxatdan o'tishda xatolik yuz berdi. /register buyrug'ini yuboring.`
+      `⚠️ Ro'yxatdan o'tishda xatolik yuz berdi. /start buyrug'ini qayta yuboring.`
     );
   }
 }

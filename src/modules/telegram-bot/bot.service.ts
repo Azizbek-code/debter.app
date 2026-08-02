@@ -15,6 +15,10 @@ interface SendMessageOptions {
   parse_mode?: 'HTML' | 'Markdown' | 'MarkdownV2';
   reply_markup?: {
     inline_keyboard?: InlineKeyboardButton[][];
+    keyboard?: Array<Array<{ text: string; request_contact?: boolean }>>;
+    resize_keyboard?: boolean;
+    one_time_keyboard?: boolean;
+    remove_keyboard?: boolean;
   };
 }
 
@@ -189,7 +193,7 @@ export async function setWebhook(webhookUrl: string): Promise<any> {
   try {
     const result = await telegramRequest('setWebhook', {
       url: webhookUrl,
-      allowed_updates: ['message', 'callback_query'],
+      allowed_updates: ['message', 'callback_query', 'my_chat_member'],
     });
 
     logger.info(`Telegram webhook set to: ${webhookUrl}`);
