@@ -220,9 +220,9 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
   async chat(ownerId: string, message: string) {
     // Get user's transaction context
     const recentTx = await query(
-      `SELECT t.amount, t.type, t.description, t.created_at, c.name as customer_name
+      `SELECT t.amount, t.type, t.description, t.created_at, COALESCE(c.name, 'Noma''lum') as customer_name
        FROM transactions t
-       JOIN customers c ON c.id = t.customer_id
+       LEFT JOIN customers c ON c.id = t.customer_id
        WHERE t.owner_id = $1
        ORDER BY t.created_at DESC LIMIT 20`,
       [ownerId]

@@ -76,9 +76,9 @@ export class DashboardService {
   async getRecentActivity(ownerId: string, limit: number = 10) {
     const result = await query(
       `SELECT t.id, t.amount, t.type, t.description, t.created_at, t.source,
-        c.name as customer_name
+        COALESCE(c.name, 'Noma''lum') as customer_name
        FROM transactions t
-       JOIN customers c ON c.id = t.customer_id
+       LEFT JOIN customers c ON c.id = t.customer_id
        WHERE t.owner_id = $1
        ORDER BY t.created_at DESC LIMIT $2`,
       [ownerId, limit]

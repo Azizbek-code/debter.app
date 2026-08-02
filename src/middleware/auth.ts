@@ -108,8 +108,8 @@ function handleTMAAuth(req: Request, res: Response, next: NextFunction, initData
           const passwordHash = await hashPassword(randomPassword);
 
           const createResult = await query(
-            `INSERT INTO profiles (email, password_hash, full_name, telegram_id, role, language)
-             VALUES ($1, $2, $3, $4, 'shop_owner', 'uz')
+            `INSERT INTO profiles (email, password_hash, full_name, telegram_id, role, language, encryption_enabled)
+             VALUES ($1, $2, $3, $4, 'shop_owner', 'uz', false)
              ON CONFLICT (email) DO UPDATE SET telegram_id = $4
              RETURNING id, role`,
             [email, passwordHash, fullName, telegramId]
