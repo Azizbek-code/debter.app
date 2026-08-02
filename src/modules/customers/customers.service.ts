@@ -15,10 +15,18 @@ export class CustomersService {
     const result = { ...row };
     if (isEncrypted(row.name_encrypted)) {
       result.name = decrypt(row.name_encrypted, ownerId);
-      result.phone = row.phone_encrypted ? decrypt(row.phone_encrypted, ownerId) : row.phone;
-      result.email = row.email_encrypted ? decrypt(row.email_encrypted, ownerId) : row.email;
-      result.business_info = row.business_info_encrypted ? decrypt(row.business_info_encrypted, ownerId) : row.business_info;
-      result.notes = row.notes_encrypted ? decrypt(row.notes_encrypted, ownerId) : row.notes;
+    }
+    if (isEncrypted(row.phone_encrypted)) {
+      result.phone = decrypt(row.phone_encrypted, ownerId);
+    }
+    if (isEncrypted(row.email_encrypted)) {
+      result.email = decrypt(row.email_encrypted, ownerId);
+    }
+    if (isEncrypted(row.business_info_encrypted)) {
+      result.business_info = decrypt(row.business_info_encrypted, ownerId);
+    }
+    if (isEncrypted(row.notes_encrypted)) {
+      result.notes = decrypt(row.notes_encrypted, ownerId);
     }
     delete result.name_encrypted;
     delete result.phone_encrypted;
@@ -146,6 +154,7 @@ export class CustomersService {
 
   async update(ownerId: string, customerId: string, data: Partial<{ name: string; email: string; phone: string; business_info: string; notes: string }>) {
     const encEnabled = await this.isEncryptionEnabled(ownerId);
+    console.log('[CustomersService.update] ownerId:', ownerId, 'encEnabled:', encEnabled, 'data:', data);
 
     if (encEnabled) {
       const fields: string[] = [];
@@ -195,16 +204,27 @@ export class CustomersService {
       return this.decryptRow(result.rows[0], ownerId);
     }
 
-    // Legacy plaintext path
+    // Plaintext path
     const fields: string[] = [];
     const values: any[] = [];
     let paramCount = 1;
+
+    const encryptedCounterparts: Record<string, string> = {
+      name: 'name_encrypted',
+      phone: 'phone_encrypted',
+      email: 'email_encrypted',
+      business_info: 'business_info_encrypted',
+      notes: 'notes_encrypted',
+    };
 
     for (const [key, value] of Object.entries(data)) {
       if (value !== undefined) {
         fields.push(`${key} = $${paramCount}`);
         values.push(value || null);
         paramCount++;
+        if (encryptedCounterparts[key]) {
+          fields.push(`${encryptedCounterparts[key]} = NULL`);
+        }
       }
     }
 
@@ -213,15 +233,16 @@ export class CustomersService {
     }
 
     values.push(customerId, ownerId);
-    const result = await query(
-      `UPDATE customers SET ${fields.join(', ')} WHERE id = $${paramCount} AND owner_id = $${paramCount + 1} AND deleted_at IS NULL RETURNING *`,
-      values
-    );
+    const sql = `UPDATE customers SET ${fields.join(', ')} WHERE id = $${paramCount} AND owner_id = $${paramCount + 1} AND deleted_at IS NULL RETURNING *`;
+    console.log('[CustomersService.update] PLAINTEXT PATH - SQL:', sql);
+    console.log('[CustomersService.update] PLAINTEXT PATH - values:', values);
+    const result = await query(sql, values);
 
     if (result.rows.length === 0) {
       throw Object.assign(new Error('Mijoz topilmadi'), { statusCode: 404 });
     }
 
+    console.log('[CustomersService.update] PLAINTEXT PATH - result:', result.rows[0]);
     return result.rows[0];
   }
 

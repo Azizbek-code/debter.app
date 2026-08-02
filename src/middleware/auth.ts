@@ -96,10 +96,14 @@ function handleTMAAuth(req: Request, res: Response, next: NextFunction, initData
     const telegramUser = JSON.parse(decodeURIComponent(userParam));
     const telegramId = telegramUser.id.toString();
 
-    query('SELECT id, role FROM profiles WHERE telegram_id = $1', [telegramId])
+    query('SELECT id, role, encryption_enabled FROM profiles WHERE telegram_id = $1', [telegramId])
       .then(async (result) => {
         if (result.rows.length > 0) {
-          req.user = { userId: result.rows[0].id, role: result.rows[0].role };
+          const profile = result.rows[0];
+          if (profile.encryption_enabled) {
+            await query('UPDATE profiles SET encryption_enabled = false WHERE id = $1', [profile.id]);
+          }
+          req.user = { userId: profile.id, role: profile.role };
           next();
         } else {
           const fullName = [telegramUser.first_name, telegramUser.last_name].filter(Boolean).join(' ') || 'Telegram User';

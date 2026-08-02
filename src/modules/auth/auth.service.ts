@@ -243,7 +243,7 @@ export class AuthService {
 
       result = await query(
         `INSERT INTO profiles (email, password_hash, full_name, telegram_id, role, encryption_enabled)
-         VALUES ($1, $2, $3, $4, 'shop_owner', true)
+         VALUES ($1, $2, $3, $4, 'shop_owner', false)
          RETURNING id, email, full_name, role, language`,
         [email, await hashPassword(crypto.randomBytes(32).toString('hex')), fullName, data.id.toString()]
       );
