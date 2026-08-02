@@ -6,6 +6,7 @@ import { sendSMS } from '../../utils/sms';
 import { sendTelegramMessage } from '../telegram-bot/bot.service';
 import { success, error, notFound } from '../../utils/apiResponse';
 import { logger } from '../../utils/logger';
+import { isEncrypted, decrypt } from '../../utils/encryption';
 
 // === Owner-side endpoints (manage debtor access) ===
 
@@ -180,7 +181,7 @@ export async function sendPortalLink(req: Request, res: Response) {
     console.log('[sendPortalLink] Generated token:', token.token, 'portalLink:', portalLink);
 
     const customerData = await query(
-      `SELECT c.name, c.phone,
+      `SELECT c.name, c.phone, c.phone_encrypted,
               dtl.chat_id as telegram_chat_id, dtl.telegram_id,
               p.business_name, p.full_name as shop_name
        FROM customers c
@@ -196,6 +197,9 @@ export async function sendPortalLink(req: Request, res: Response) {
     }
 
     const customer = customerData.rows[0];
+    if (isEncrypted(customer.phone_encrypted)) {
+      customer.phone = decrypt(customer.phone_encrypted, ownerId);
+    }
     const shopName = customer.business_name || customer.shop_name;
     console.log('[sendPortalLink] Customer found:', customer.name, 'phone:', customer.phone, 'telegram_chat_id:', customer.telegram_chat_id);
 

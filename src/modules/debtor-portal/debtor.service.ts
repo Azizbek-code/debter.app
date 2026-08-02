@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { pool, transaction } from '../../config/database';
+import { isEncrypted, decrypt } from '../../utils/encryption';
 
 export async function generateAccessToken(ownerId: string, customerId: string, phone?: string) {
   const { rows: customerCheck } = await pool.query(
@@ -67,7 +68,7 @@ export async function getDebtorSummary(customerId: string, ownerId: string) {
       [customerId, ownerId]
     ),
     pool.query(
-      `SELECT c.name, c.phone, p.full_name as shop_name, p.business_name, p.phone as shop_phone
+      `SELECT c.name, c.phone, c.phone_encrypted, p.full_name as shop_name, p.business_name, p.phone as shop_phone
        FROM customers c
        JOIN profiles p ON p.id = c.owner_id
        WHERE c.id = $1 AND c.owner_id = $2`,
@@ -77,6 +78,10 @@ export async function getDebtorSummary(customerId: string, ownerId: string) {
 
   const totalDebt = parseFloat(balanceRows[0]?.total_debt || '0');
   const totalPaid = parseFloat(balanceRows[0]?.total_paid || '0');
+
+  if (customer[0] && isEncrypted(customer[0].phone_encrypted)) {
+    customer[0].phone = decrypt(customer[0].phone_encrypted, ownerId);
+  }
 
   return {
     customer: customer[0],
