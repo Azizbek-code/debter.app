@@ -15,11 +15,12 @@ export async function generateToken(req: Request, res: Response) {
     const customerId = req.params.customerId as string;
     const { phone } = req.body;
     const token = await debtorService.generateAccessToken(req.user!.userId, customerId, phone);
+    const frontendUrl = env.FRONTEND_URL || 'https://debter.app';
     success(res, {
       message: 'Qarzdor uchun kirish tokeni yaratildi',
       data: {
         token: token.token,
-        link: `/debtor/${token.token}`,
+        link: `${frontendUrl}/debtor/${token.token}`,
         expires_at: token.expires_at,
       },
     });
