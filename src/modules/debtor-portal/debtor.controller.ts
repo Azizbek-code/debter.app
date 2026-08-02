@@ -204,9 +204,27 @@ export async function sendPortalLink(req: Request, res: Response) {
     console.log('[sendPortalLink] Customer found:', customer.name, 'phone:', customer.phone, 'telegram_chat_id:', customer.telegram_chat_id);
 
     if (channel === 'telegram') {
-      const chatId = customer.telegram_chat_id || customer.telegram_id;
+      let chatId = customer.telegram_chat_id || customer.telegram_id;
+
+      if (!chatId && customer.phone) {
+        const phoneDigits = customer.phone.replace(/\D/g, '');
+        console.log('[sendPortalLink] Looking up Telegram user by phone:', customer.phone);
+        const phoneMatch = await query(
+          `SELECT telegram_id, phone FROM profiles
+           WHERE telegram_id IS NOT NULL
+             AND phone IS NOT NULL
+             AND regexp_replace(phone, '\\D', '', 'g') = $1
+           LIMIT 1`,
+          [phoneDigits]
+        );
+        if (phoneMatch.rows.length > 0) {
+          chatId = phoneMatch.rows[0].telegram_id;
+          console.log('[sendPortalLink] Matched Telegram user by phone:', chatId);
+        }
+      }
+
       if (!chatId) {
-        return error(res, 'Mijoz Telegram bot bilan bog\'lanmagan', 400);
+        return error(res, 'Mijoz Telegram topilmadi. Avval qarz linkini telegram orqali yuborish uchun mijoz raqami bilan bog\'langan Telegram hisobi kerak', 400);
       }
 
       await sendTelegramMessage(
