@@ -11,6 +11,7 @@ router.use(authenticate);
 
 router.get('/', controller.list);
 router.post('/', validate(createReminderSchema), controller.create);
+router.post('/quick-send', controller.quickSend);
 router.post('/:id/send', controller.send);
 router.post('/:id/cancel', controller.cancel);
 router.delete('/:id', controller.delete);

@@ -5,6 +5,19 @@ import * as api from '../../utils/apiResponse';
 const remindersService = new RemindersService();
 
 export class RemindersController {
+  async quickSend(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { customer_id, message } = req.body;
+      if (!customer_id) {
+        return api.error(res, 'customer_id majburiy', 400);
+      }
+      const result = await remindersService.quickSend(req.user!.userId, customer_id, message);
+      api.success(res, { message: 'Eslatma yuborildi', data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async list(req: Request, res: Response, next: NextFunction) {
     try {
       const status = req.query.status as string | undefined;

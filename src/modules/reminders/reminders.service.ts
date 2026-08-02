@@ -79,6 +79,42 @@ export class RemindersService {
     return result.rows[0];
   }
 
+  async quickSend(ownerId: string, customerId: string, customMessage?: string) {
+    const customerData = await query(
+      `SELECT c.id, c.name, c.phone, c.total_debt,
+              dtl.telegram_id as customer_telegram_id, dtl.chat_id as customer_chat_id,
+              p.telegram_id as owner_telegram_id, p.full_name as owner_name
+       FROM customers c
+       JOIN profiles p ON p.id = c.owner_id
+       LEFT JOIN debtor_telegram_links dtl ON dtl.customer_id = c.id AND dtl.owner_id = c.owner_id
+       WHERE c.id = $1 AND c.owner_id = $2 AND c.deleted_at IS NULL`,
+      [customerId, ownerId]
+    );
+
+    if (customerData.rows.length === 0) {
+      throw Object.assign(new Error('Mijoz topilmadi'), { statusCode: 404 });
+    }
+
+    const customer = customerData.rows[0];
+    const telegramId = customer.customer_telegram_id || customer.customer_chat_id;
+
+    if (!telegramId) {
+      throw Object.assign(new Error('Mijozning Telegram ID topilmadi. Avval bot orqali ulaning.'), { statusCode: 400 });
+    }
+
+    const message = customMessage || `Assalomu alaykum, ${customer.name}! ${customer.owner_name || 'Do\'konchi'} sizga eslatma yubormoqda: sizning ${new Intl.NumberFormat('uz-UZ').format(customer.total_debt)} so'm qarzdorligingiz mavjud. Iltimos, imkon qadar tezroq to'lang.`;
+
+    await sendTelegramMessage(telegramId, message);
+
+    await query(
+      `INSERT INTO reminders (owner_id, customer_id, channel, message, scheduled_time, status, sent_at)
+       VALUES ($1, $2, 'telegram', $3, NOW(), 'sent', NOW())`,
+      [ownerId, customerId, message]
+    );
+
+    return { sent: true, channel: 'telegram', customer_name: customer.name };
+  }
+
   async send(ownerId: string, reminderId: string) {
     const reminderData = await query(
       `SELECT r.*, c.phone as customer_phone, c.name as customer_name,
