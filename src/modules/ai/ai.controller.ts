@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { AIService } from './ai.service';
+import { AIService, stripPendingActionTags } from './ai.service';
 import { incrementUsage } from '../subscription/subscription.service';
 import * as api from '../../utils/apiResponse';
 
@@ -104,7 +104,7 @@ export class AIController {
       for await (const chunk of stream) {
         const content = chunk.choices[0]?.delta?.content;
         if (content) {
-          res.write(`data: ${JSON.stringify({ content })}\n\n`);
+          res.write(`data: ${JSON.stringify({ content: stripPendingActionTags(content) })}\n\n`);
         }
       }
 
@@ -129,7 +129,7 @@ export class AIController {
         const content = chunk.choices[0]?.delta?.content;
         if (content) reply += content;
       }
-      api.success(res, { data: { reply } });
+      api.success(res, { data: { reply: stripPendingActionTags(reply) } });
     } catch (error) {
       next(error);
     }

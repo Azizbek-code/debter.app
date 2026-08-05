@@ -9,6 +9,68 @@ function extractJson(text: string): any {
   return JSON.parse(cleaned);
 }
 
+// Two-step confirmation protocol for destructive debt operations.
+// A clear/delete request is never executed directly — the assistant asks for
+// confirmation, persists the request as a pending action, and executes it only
+// when the next user message is a confirmation.
+
+export function stripPendingActionTags(text: string): string {
+  return text.replace(/\s*<pending_action[^>]*\/>\s*/g, '').trim();
+}
+
+const DELETE_VERB_RE = /\b(o'chir|ochir|oʻchir|delete|tozalash|tozala)\b/i;
+const CLOSE_VERB_RE = /\b(yopish|yopib|yopmoq|yopgan|yop|close|clear)\b/i;
+
+export function detectClearIntent(message: string): 'close_debt' | 'delete_debt' | null {
+  const text = message.toLowerCase();
+  const isDelete = DELETE_VERB_RE.test(text);
+  const isClose = CLOSE_VERB_RE.test(text);
+  if (isDelete && !isClose) return 'delete_debt';
+  if (isClose) return 'close_debt';
+  return isDelete ? 'delete_debt' : null;
+}
+
+const CONFIRM_WORDS = new Set([
+  'ha', 'xa', 'xu', 'mayli', 'maya', 'ok', 'oke', 'okey', 'okay', 'yes',
+  'yop', 'yopish', 'ochir', "o'chir", 'delete', 'clear',
+  'tasdiq', 'tasdiqlash', 'tasdiqlayman', 'albatta', 'rozi', 'yaxshi', "bo'ldi", 'hazir',
+]);
+const CONFIRM_EMOJI_RE = /👍|✅|👌|🙌|✔/;
+
+export function isConfirmation(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+  if (CONFIRM_EMOJI_RE.test(trimmed)) return true;
+
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/[.,!?;:'"`()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const words = normalized.split(' ').filter(Boolean);
+  if (words.length === 0 || words.length > 3) return false;
+  return words.every((word) => CONFIRM_WORDS.has(word));
+}
+
+let pendingTableEnsured = false;
+
+async function ensurePendingActionsTable() {
+  if (pendingTableEnsured) return;
+  await query(
+    `CREATE TABLE IF NOT EXISTS pending_ai_actions (
+       owner_id TEXT PRIMARY KEY,
+       action_type TEXT NOT NULL,
+       customer_id TEXT NOT NULL,
+       debtor_name TEXT NOT NULL,
+       amount BIGINT NOT NULL,
+       debt_id TEXT,
+       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+     )`
+  );
+  pendingTableEnsured = true;
+}
+
 export class AIService {
   async processVoiceCommand(ownerId: string, audioFilePath: string) {
     const transcription = await transcribeAudio(audioFilePath);
@@ -218,6 +280,51 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
   }
 
   async chat(ownerId: string, message: string) {
+    await this.logUsage(ownerId, 'chat');
+
+    // STEP 2 — check for a pending confirmation
+    const pending = await this.getPendingAction(ownerId);
+
+    if (pending) {
+      if (isConfirmation(message)) {
+        await this.deletePendingAction(ownerId);
+        const reply = await this.executePendingAction(ownerId, pending);
+        return this.singleChunkStream(reply);
+      }
+      // User switched topic instead of confirming — cancel the pending action
+      // and treat the message as a new request.
+      await this.deletePendingAction(ownerId);
+    }
+
+    // STEP 1 — detect a clear/delete debt request and ask for confirmation
+    const intent = detectClearIntent(message);
+    if (intent) {
+      const resolution = await this.resolveDebtor(ownerId, message);
+      if (resolution) {
+        const summary = await this.getDebtSummary(ownerId, resolution.customer.id);
+        if (summary.balance > 0) {
+          await this.storePendingAction(ownerId, {
+            action_type: intent,
+            customer_id: resolution.customer.id,
+            debtor_name: resolution.customer.name,
+            amount: summary.balance,
+            debt_id: summary.debtId,
+          });
+
+          const amountText = summary.balance.toLocaleString('uz-UZ');
+          const verb = intent === 'delete_debt' ? 'o\'chirmoqchimisiz' : 'yopmoqchimisiz';
+          const confirmText =
+            `${resolution.customer.name}ning ${amountText} so'mlik qarzini butunlay ${verb}? ` +
+            `Tasdiqlash uchun "ha" deb yozing.`;
+          const tag =
+            `<pending_action type="${intent}" debtor="${resolution.customer.name}" ` +
+            `amount="${summary.balance}" debt_id="${summary.debtId || ''}"/>`;
+
+          return this.singleChunkStream(`${confirmText}\n${tag}`);
+        }
+      }
+    }
+
     // Get user's transaction context
     const recentTx = await query(
       `SELECT t.amount, t.type, t.description, t.created_at, COALESCE(c.name, 'Noma''lum') as customer_name
@@ -250,9 +357,9 @@ ${recentTx.rows.map((t: any) => `- ${t.customer_name}: ${t.type === 'debt' ? 'qa
 Foydalanuvchiga o'zbek tilida javob ber. Qisqa va foydali javob ber.
 Foydalanuvchining tranzaksiya ma'lumotlari:
 
-${context}`;
+${context}
 
-    await this.logUsage(ownerId, 'chat');
+MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar tizim tomonidan maxsus tasdiqlash jarayoni orqali bajariladi. Hech qachon tranzaksiya yozma, o'chirma yoki o'zgartirma. Agar foydalanuvchi qarzni yopish/o'chirishni so'rasa, tizim buni hal qiladi — sen faqat umumiy savollarga javob ber.`;
 
     return chatCompletionStream(
       [
@@ -261,6 +368,138 @@ ${context}`;
       ],
       { temperature: 0.7 }
     );
+  }
+
+  private async *singleChunkStream(text: string) {
+    yield { choices: [{ delta: { content: text } }] } as any;
+  }
+
+  private async resolveDebtor(ownerId: string, message: string) {
+    const customers = await query(
+      'SELECT id, name, phone FROM customers WHERE owner_id = $1 AND deleted_at IS NULL',
+      [ownerId]
+    );
+
+    if (customers.rows.length === 0) return null;
+
+    const extractionPrompt = `Quyidagi matnda tilga olingan mijoz (qarzdor) ismini aniqlang.
+Matn: "${message}"
+
+JSON formatida qaytar:
+{"customer_name": "ism yoki null"}
+
+Faqat JSON qaytar. Ism aniq bo'lmasa, customer_name ga null qo'y.`;
+
+    let extractedName: string | null = null;
+    try {
+      const raw = await chatCompletion([{ role: 'user', content: extractionPrompt }], { temperature: 0.1 });
+      const parsed = extractJson(raw);
+      extractedName = parsed?.customer_name || null;
+    } catch {
+      extractedName = null;
+    }
+
+    if (!extractedName) return null;
+
+    const best = findBestMatch(customers.rows, extractedName);
+    if (best.match && best.confidence > 0.5) {
+      return { customer: best.match, confidence: best.confidence };
+    }
+
+    return null;
+  }
+
+  private async getDebtSummary(ownerId: string, customerId: string) {
+    const balanceRes = await query(
+      `SELECT COALESCE(
+         SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END) -
+         SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0) as balance
+       FROM transactions WHERE owner_id = $1 AND customer_id = $2`,
+      [ownerId, customerId]
+    );
+
+    const balance = parseInt(balanceRes.rows[0]?.balance || 0, 10);
+    if (balance <= 0) return { balance: 0, debtId: null };
+
+    const debtRes = await query(
+      `SELECT id FROM transactions
+       WHERE owner_id = $1 AND customer_id = $2 AND type = 'debt'
+       ORDER BY created_at DESC LIMIT 1`,
+      [ownerId, customerId]
+    );
+
+    return { balance, debtId: debtRes.rows[0]?.id || null };
+  }
+
+  private async getPendingAction(ownerId: string) {
+    await ensurePendingActionsTable();
+    const res = await query(
+      'SELECT * FROM pending_ai_actions WHERE owner_id = $1',
+      [ownerId]
+    );
+    return res.rows[0] || null;
+  }
+
+  private async storePendingAction(ownerId: string, action: {
+    action_type: string;
+    customer_id: string;
+    debtor_name: string;
+    amount: number;
+    debt_id: string | null;
+  }) {
+    await ensurePendingActionsTable();
+    await query(
+      `INSERT INTO pending_ai_actions (owner_id, action_type, customer_id, debtor_name, amount, debt_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (owner_id) DO UPDATE SET
+         action_type = EXCLUDED.action_type,
+         customer_id = EXCLUDED.customer_id,
+         debtor_name = EXCLUDED.debtor_name,
+         amount = EXCLUDED.amount,
+         debt_id = EXCLUDED.debt_id,
+         created_at = NOW()`,
+      [ownerId, action.action_type, action.customer_id, action.debtor_name, action.amount, action.debt_id]
+    );
+  }
+
+  private async deletePendingAction(ownerId: string) {
+    await ensurePendingActionsTable();
+    await query('DELETE FROM pending_ai_actions WHERE owner_id = $1', [ownerId]);
+  }
+
+  private async executePendingAction(ownerId: string, action: any) {
+    const customerId = action.customer_id;
+    const debtorName = action.debtor_name;
+
+    if (action.action_type === 'delete_debt') {
+      await query(
+        `DELETE FROM transactions WHERE owner_id = $1 AND customer_id = $2 AND type = 'debt'`,
+        [ownerId, customerId]
+      );
+      return `${debtorName}ning qarzi butunlay o'chirildi.`;
+    }
+
+    // close_debt — settle the full outstanding balance
+    const balanceRes = await query(
+      `SELECT COALESCE(
+         SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END) -
+         SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0) as balance
+       FROM transactions WHERE owner_id = $1 AND customer_id = $2`,
+      [ownerId, customerId]
+    );
+    const balance = parseInt(balanceRes.rows[0]?.balance || 0, 10);
+
+    if (balance <= 0) {
+      return `${debtorName}ning qarzi allaqachon yopilgan.`;
+    }
+
+    await query(
+      `INSERT INTO transactions (owner_id, customer_id, amount, type, description, source, ai_processed)
+       VALUES ($1, $2, $3, 'payment', $4, 'ai', true)`,
+      [ownerId, customerId, balance, 'AI buyrug\'i bilan qarz yopildi']
+    );
+
+    return `${debtorName}ning ${balance.toLocaleString('uz-UZ')} so'mlik qarzi butunlay yopildi.`;
   }
 
   async generateReminderText(data: { customer_name: string; amount: number; tone: string; language: string }) {

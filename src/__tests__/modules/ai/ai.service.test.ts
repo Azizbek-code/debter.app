@@ -15,13 +15,14 @@ jest.mock('fs', () => ({
   readFileSync: jest.fn(() => Buffer.from('test')),
 }));
 
-import { AIService } from '../../../modules/ai/ai.service';
+import { AIService, isConfirmation, detectClearIntent, stripPendingActionTags } from '../../../modules/ai/ai.service';
 import { query } from '../../../config/database';
-import { transcribeAudio, chatCompletion } from '../../../modules/ai/groq.client';
+import { transcribeAudio, chatCompletion, chatCompletionStream } from '../../../modules/ai/groq.client';
 
 const mockQuery = query as jest.MockedFunction<typeof query>;
 const mockTranscribeAudio = transcribeAudio as jest.MockedFunction<typeof transcribeAudio>;
 const mockChatCompletion = chatCompletion as jest.MockedFunction<typeof chatCompletion>;
+const mockChatCompletionStream = chatCompletionStream as jest.MockedFunction<typeof chatCompletionStream>;
 
 describe('AIService', () => {
   let service: AIService;
@@ -261,6 +262,171 @@ describe('AIService', () => {
         ]),
         { temperature: 0.8 }
       );
+    });
+  });
+
+  describe('isConfirmation', () => {
+    it('accepts affirmative short replies', () => {
+      ['ha', 'xa', 'mayli', 'ok', 'okey', 'tasdiqlayman', 'albatta', 'ha yop', 'yop', '👍', '✅'].forEach((msg) => {
+        expect(isConfirmation(msg)).toBe(true);
+      });
+    });
+
+    it('rejects non-confirmations and topic switches', () => {
+      ['hammasi joyidami', 'bugun qancha qarz bor', "qo'shiq ayt", 'haqida', 'yopilgan qarz qancha'].forEach((msg) => {
+        expect(isConfirmation(msg)).toBe(false);
+      });
+    });
+  });
+
+  describe('detectClearIntent', () => {
+    it('detects delete debt requests', () => {
+      expect(detectClearIntent('Ikrom akaning qarzini o\'chir')).toBe('delete_debt');
+      expect(detectClearIntent('qarzlarni tozala')).toBe('delete_debt');
+    });
+
+    it('detects close debt requests', () => {
+      expect(detectClearIntent('Ikromning qarzini yop')).toBe('close_debt');
+      expect(detectClearIntent('qarzni yopib qo\'y')).toBe('close_debt');
+    });
+
+    it('returns null for unrelated messages', () => {
+      expect(detectClearIntent('Bugun havo qanday?')).toBeNull();
+      expect(detectClearIntent('yopilgan qarzlar ro\'yxati')).toBeNull();
+    });
+  });
+
+  describe('stripPendingActionTags', () => {
+    it('removes the hidden tag but keeps the visible text', () => {
+      const raw = 'Ikrom aka qarzini yopmoqchimisiz?\n<pending_action type="close_debt" debtor="Ikrom aka" amount="500000" debt_id="d1"/>';
+      expect(stripPendingActionTags(raw)).toBe('Ikrom aka qarzini yopmoqchimisiz?');
+    });
+  });
+
+  describe('chat confirmation flow', () => {
+    it('executes a pending close_debt when the user confirms', async () => {
+      mockQuery.mockImplementation(((sql: string) => {
+        if (sql.includes('FROM pending_ai_actions WHERE owner_id')) {
+          return Promise.resolve({ rows: [{ action_type: 'close_debt', customer_id: 'c1', debtor_name: 'Ikrom aka', amount: '500000', debt_id: 'd1' }] } as any);
+        }
+        if (sql.includes('DELETE FROM pending_ai_actions')) return Promise.resolve({ rows: [] } as any);
+        if (sql.includes('SUM(CASE WHEN type = ')) {
+          return Promise.resolve({ rows: [{ balance: '500000' }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+
+      const stream = await service.chat('owner-1', 'ha');
+      let reply = '';
+      for await (const chunk of stream) {
+        reply += chunk.choices[0]?.delta?.content ?? '';
+      }
+
+      expect(reply).toContain('Ikrom aka');
+      expect(reply).toContain('yopildi');
+      expect(mockChatCompletionStream).not.toHaveBeenCalled();
+      const paymentCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('INSERT INTO transactions'));
+      expect(paymentCall).toBeTruthy();
+      expect(paymentCall![1]).toEqual(['owner-1', 'c1', 500000, 'AI buyrug\'i bilan qarz yopildi']);
+    });
+
+    it('executes a pending delete_debt when the user confirms', async () => {
+      mockQuery.mockImplementation(((sql: string) => {
+        if (sql.includes('FROM pending_ai_actions WHERE owner_id')) {
+          return Promise.resolve({ rows: [{ action_type: 'delete_debt', customer_id: 'c1', debtor_name: 'Ikrom aka', amount: '500000', debt_id: 'd1' }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+
+      const stream = await service.chat('owner-1', 'tasdiqlayman');
+      let reply = '';
+      for await (const chunk of stream) {
+        reply += chunk.choices[0]?.delta?.content ?? '';
+      }
+
+      expect(reply).toContain('o\'chirildi');
+      expect(mockChatCompletionStream).not.toHaveBeenCalled();
+      const deleteCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('DELETE FROM transactions'));
+      expect(deleteCall).toBeTruthy();
+      expect(deleteCall![1]).toEqual(['owner-1', 'c1']);
+    });
+
+    it('asks for confirmation and stores a pending action for a clear request', async () => {
+      mockQuery.mockImplementation(((sql: string) => {
+        if (sql.includes('FROM pending_ai_actions WHERE owner_id')) return Promise.resolve({ rows: [] } as any);
+        if (sql.includes('FROM customers')) return Promise.resolve({ rows: [{ id: 'c1', name: 'Ikrom aka', phone: null }] } as any);
+        if (sql.includes('SUM(CASE WHEN type = ')) return Promise.resolve({ rows: [{ balance: '500000' }] } as any);
+        if (sql.includes('SELECT id FROM transactions')) return Promise.resolve({ rows: [{ id: 'd1' }] } as any);
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+      mockChatCompletion.mockResolvedValue(JSON.stringify({ customer_name: 'Ikrom aka' }));
+
+      const stream = await service.chat('owner-1', 'Ikrom akaning qarzini yop');
+      let reply = '';
+      for await (const chunk of stream) {
+        reply += chunk.choices[0]?.delta?.content ?? '';
+      }
+
+      expect(reply).toContain('so\'mlik qarzini');
+      expect(reply).toContain('<pending_action');
+      expect(mockChatCompletionStream).not.toHaveBeenCalled();
+      const insertCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('INSERT INTO pending_ai_actions'));
+      expect(insertCall).toBeTruthy();
+      expect(insertCall![1]).toEqual(['owner-1', 'close_debt', 'c1', 'Ikrom aka', 500000, 'd1']);
+    });
+
+    it('cancels the pending action and answers normally on a topic switch', async () => {
+      mockQuery.mockImplementation(((sql: string) => {
+        if (sql.includes('FROM pending_ai_actions WHERE owner_id')) {
+          return Promise.resolve({ rows: [{ action_type: 'close_debt', customer_id: 'c1', debtor_name: 'Ikrom aka', amount: '500000', debt_id: 'd1' }] } as any);
+        }
+        if (sql.includes('COUNT(DISTINCT customer_id')) {
+          return Promise.resolve({ rows: [{ total_debt: 0, total_paid: 0, customer_count: 0 }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+      mockChatCompletionStream.mockResolvedValue(
+        ((async function* () {
+          yield { choices: [{ delta: { content: 'Umumiy javob' } }] };
+        })()) as any
+      );
+
+      const stream = await service.chat('owner-1', 'Bugun ob-havo qanday?');
+      let reply = '';
+      for await (const chunk of stream) {
+        reply += chunk.choices[0]?.delta?.content ?? '';
+      }
+
+      expect(reply).toContain('Umumiy javob');
+      expect(mockChatCompletionStream).toHaveBeenCalled();
+      const deleteCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('DELETE FROM pending_ai_actions'));
+      expect(deleteCall).toBeTruthy();
+    });
+
+    it('does not intercept regular chat messages', async () => {
+      mockQuery.mockImplementation(((sql: string) => {
+        if (sql.includes('FROM pending_ai_actions WHERE owner_id')) return Promise.resolve({ rows: [] } as any);
+        if (sql.includes('COUNT(DISTINCT customer_id')) {
+          return Promise.resolve({ rows: [{ total_debt: 0, total_paid: 0, customer_count: 0 }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+      mockChatCompletionStream.mockResolvedValue(
+        ((async function* () {
+          yield { choices: [{ delta: { content: 'Salom!' } }] };
+        })()) as any
+      );
+
+      const stream = await service.chat('owner-1', 'Salom, nima gap?');
+      let reply = '';
+      for await (const chunk of stream) {
+        reply += chunk.choices[0]?.delta?.content ?? '';
+      }
+
+      expect(reply).toContain('Salom!');
+      expect(mockChatCompletionStream).toHaveBeenCalled();
+      const insertCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('INSERT INTO pending_ai_actions'));
+      expect(insertCall).toBeUndefined();
     });
   });
 });
