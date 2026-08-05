@@ -48,6 +48,28 @@ export class DebtsController {
     }
   }
 
+  async quickCreate(req: Request, res: Response, next: NextFunction) {
+    try {
+      const debt = await debtsService.quickCreate(req.user!.userId, req.body);
+      await incrementUsage(req.user!.userId, 'transactions_count');
+      if (debt.customer_created) {
+        await incrementUsage(req.user!.userId, 'customers_count');
+      }
+
+      notifyDebtorOnTransaction({
+        ownerId: req.user!.userId,
+        customerId: debt.customer_id,
+        amount: debt.amount,
+        type: 'debt',
+        description: debt.description,
+      });
+
+      api.created(res, { message: 'Qarz yaratildi', data: debt });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async addPaymentForCustomer(req: Request, res: Response, next: NextFunction) {
     try {
       const payment = await debtsService.addPaymentForCustomer(req.user!.userId, req.body);

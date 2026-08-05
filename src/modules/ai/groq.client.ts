@@ -83,7 +83,7 @@ export async function analyzeImage(
   prompt: string
 ): Promise<string> {
   const genAI = new GoogleGenerativeAI(env.GEMINI_API_KEY);
-  const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+  const model = genAI.getGenerativeModel({ model: 'gemini-3-flash-preview' });
 
   const result = await withTimeout(
     model.generateContent([

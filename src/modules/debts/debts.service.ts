@@ -1,5 +1,9 @@
 import { query, transaction } from '../../config/database';
 import { encrypt, decrypt, encryptTransaction, isEncrypted } from '../../utils/encryption';
+import { CustomersService } from '../customers/customers.service';
+import { checkLimit } from '../subscription/subscription.service';
+
+const customersService = new CustomersService();
 
 export class DebtsService {
   private async isEncryptionEnabled(ownerId: string): Promise<boolean> {
@@ -42,32 +46,46 @@ export class DebtsService {
     const { customer_id, status, page = 1, limit = 20 } = filters;
     const offset = (page - 1) * limit;
     const params: any[] = [ownerId];
-    let paramCount = 2;
+
+    let innerWhere = `WHERE t.owner_id = $1 AND t.type = 'debt'`;
+    if (customer_id) {
+      innerWhere += ` AND t.customer_id = $${params.length + 1}`;
+      params.push(customer_id);
+    }
+
+    const paidSubquery = `(SELECT COALESCE(SUM(p.amount), 0) FROM transactions p
+       WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id AND p.type = 'payment'
+       AND p.created_at >= t.created_at)`;
 
     let sql = `
-      SELECT t.id, t.customer_id, t.amount, t.amount_encrypted, t.type, t.description, t.description_encrypted, t.source, t.due_date, t.created_at,
-        c.name as customer_name, c.phone as customer_phone, c.name_encrypted, c.phone_encrypted,
-        (SELECT COALESCE(SUM(p.amount), 0) FROM transactions p
-         WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id AND p.type = 'payment'
-         AND p.created_at >= t.created_at) as paid_amount
-      FROM transactions t
-      JOIN customers c ON c.id = t.customer_id
-      WHERE t.owner_id = $1 AND t.type = 'debt'
+      SELECT sub.* FROM (
+        SELECT t.id, t.customer_id, t.amount, t.amount_encrypted, t.type, t.description, t.description_encrypted, t.source, t.due_date, t.created_at,
+          c.name as customer_name, c.phone as customer_phone, c.name_encrypted, c.phone_encrypted,
+          ${paidSubquery} as paid_amount,
+          CASE
+            WHEN ${paidSubquery} >= t.amount THEN 'paid'
+            WHEN t.due_date IS NOT NULL AND t.due_date < CURRENT_DATE THEN 'overdue'
+            WHEN t.due_date IS NOT NULL AND t.due_date <= (CURRENT_DATE + 3) THEN 'upcoming'
+            ELSE 'active'
+          END as debt_status
+        FROM transactions t
+        JOIN customers c ON c.id = t.customer_id
+        ${innerWhere}
+      ) sub
     `;
 
-    if (customer_id) {
-      sql += ` AND t.customer_id = $${paramCount}`;
-      params.push(customer_id);
-      paramCount++;
+    const statusFilters: Record<string, string> = {
+      active: `sub.debt_status <> 'paid'`,
+      paid: `sub.debt_status = 'paid'`,
+      overdue: `sub.debt_status = 'overdue'`,
+      upcoming: `sub.debt_status = 'upcoming'`,
+    };
+
+    if (status && status !== 'all' && statusFilters[status]) {
+      sql += ` WHERE ${statusFilters[status]}`;
     }
 
-    if (status === 'active') {
-      sql += ` AND (SELECT COALESCE(SUM(p.amount), 0) FROM transactions p WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id AND p.type = 'payment' AND p.created_at >= t.created_at) < t.amount`;
-    } else if (status === 'paid') {
-      sql += ` AND (SELECT COALESCE(SUM(p.amount), 0) FROM transactions p WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id AND p.type = 'payment' AND p.created_at >= t.created_at) >= t.amount`;
-    }
-
-    sql += ` ORDER BY t.created_at DESC LIMIT $${paramCount} OFFSET $${paramCount + 1}`;
+    sql += ` ORDER BY sub.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     params.push(limit, offset);
 
     const result = await query(sql, params);
@@ -115,6 +133,45 @@ export class DebtsService {
     const decryptedPayments = payments.rows.map(row => this.decryptTransactionRow(row, ownerId));
 
     return { ...debt, payments: decryptedPayments };
+  }
+
+  async quickCreate(
+    ownerId: string,
+    data: { customer_name: string; amount: number; description?: string; due_date?: string; phone?: string; source?: string }
+  ) {
+    const name = data.customer_name.trim();
+
+    const existing = await query(
+      `SELECT id FROM customers
+       WHERE owner_id = $1 AND deleted_at IS NULL AND LOWER(name) = LOWER($2)
+       LIMIT 1`,
+      [ownerId, name]
+    );
+
+    let customerId: string;
+    let customerCreated = false;
+
+    if (existing.rows.length > 0) {
+      customerId = existing.rows[0].id;
+    } else {
+      const allowed = await checkLimit(ownerId, 'customers_count');
+      if (!allowed) {
+        throw Object.assign(new Error('Mijozlar limiti tugagan. Obunani yangilang.'), { statusCode: 403 });
+      }
+      const customer = await customersService.create(ownerId, { name, phone: data.phone });
+      customerId = customer.id;
+      customerCreated = true;
+    }
+
+    const debt = await this.create(ownerId, {
+      customer_id: customerId,
+      amount: data.amount,
+      description: data.description,
+      due_date: data.due_date,
+      source: data.source || 'manual',
+    });
+
+    return { ...debt, customer_created: customerCreated };
   }
 
   async create(ownerId: string, data: { customer_id: string; amount: number; description?: string; due_date?: string; source?: string }) {

@@ -1,6 +1,10 @@
 import crypto from 'crypto';
 import { pool, transaction } from '../../config/database';
 import { isEncrypted, decrypt } from '../../utils/encryption';
+import { logger } from '../../utils/logger';
+import { NotificationsService } from '../notifications/notifications.service';
+
+const notificationsService = new NotificationsService();
 
 export async function generateAccessToken(ownerId: string, customerId: string, phone?: string) {
   const { rows: customerCheck } = await pool.query(
@@ -106,6 +110,25 @@ export async function submitPaymentRequest(
      VALUES ($1, $2, $3, $4, $5) RETURNING *`,
     [customerId, ownerId, amount, proofUrl || null, note || null]
   );
+
+  try {
+    const { rows: customerRows } = await pool.query(
+      'SELECT name FROM customers WHERE id = $1',
+      [customerId]
+    );
+    const customerName = customerRows[0]?.name || 'Qarzdor';
+    const formattedAmount = new Intl.NumberFormat('uz-UZ').format(amount) + ' UZS';
+
+    await notificationsService.sendPushNotification(
+      ownerId,
+      'Yangi to\'lov so\'rovi',
+      `${customerName}: ${formattedAmount} to\'lov so\'rovini yubordi`,
+      { type: 'payment_request' }
+    );
+  } catch (error: any) {
+    logger.warn(`Failed to push payment-request notification: ${error.message}`);
+  }
+
   return rows[0];
 }
 

@@ -8,6 +8,7 @@ import { logger } from '../../utils/logger';
 import { hashPassword } from '../../utils/hash';
 import { chatCompletion, transcribeAudio } from '../ai/groq.client';
 import { AIService } from '../ai/ai.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   sendTelegramMessage,
   sendTelegramReminder,
@@ -18,6 +19,7 @@ import {
 } from './bot.service';
 
 const aiService = new AIService();
+const notificationsService = new NotificationsService();
 
 interface TelegramUpdate {
   update_id: number;
@@ -1128,6 +1130,18 @@ async function handleReminderPaid(
     `✅ <b>${reminder.rows[0].customer_name}</b> uchun to'lov qayd etildi.\n` +
     `Debter ilovasida tranzaksiyani tasdiqlang.`
   );
+
+  // Retention: shop owner'ga push — qarzdor to'lovni tasdiqladi
+  notificationsService
+    .sendPushNotification(
+      reminder.rows[0].owner_id,
+      'Qarzdor to\'lovni tasdiqladi',
+      `${reminder.rows[0].customer_name} eslatmaga "To'landi" deb javob berdi. Tasdiqlang.`,
+      { type: 'payment_confirmation' }
+    )
+    .catch((err: any) => {
+      logger.warn(`Failed to push reminder-paid notification: ${err.message}`);
+    });
 }
 
 /**
