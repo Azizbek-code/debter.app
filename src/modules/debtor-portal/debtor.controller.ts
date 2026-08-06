@@ -174,12 +174,10 @@ export async function sendPortalLink(req: Request, res: Response) {
     const customerId = req.params.customerId as string;
     const ownerId = req.user!.userId;
     const { channel } = req.body;
-    console.log('[sendPortalLink] customerId:', customerId, 'ownerId:', ownerId, 'channel:', channel);
 
     const token = await debtorService.generateAccessToken(ownerId, customerId);
     const frontendUrl = env.FRONTEND_URL || 'https://debter.app';
     const portalLink = `${frontendUrl}/debtor/${token.token}`;
-    console.log('[sendPortalLink] Generated token:', token.token, 'portalLink:', portalLink);
 
     const customerData = await query(
       `SELECT c.name, c.phone, c.phone_encrypted,
@@ -193,7 +191,6 @@ export async function sendPortalLink(req: Request, res: Response) {
     );
 
     if (customerData.rows.length === 0) {
-      console.log('[sendPortalLink] ERROR: Customer not found for customerId:', customerId, 'ownerId:', ownerId);
       return notFound(res, 'Mijoz topilmadi');
     }
 
@@ -202,14 +199,12 @@ export async function sendPortalLink(req: Request, res: Response) {
       customer.phone = decrypt(customer.phone_encrypted, ownerId);
     }
     const shopName = customer.business_name || customer.shop_name;
-    console.log('[sendPortalLink] Customer found:', customer.name, 'phone:', customer.phone, 'telegram_chat_id:', customer.telegram_chat_id);
 
     if (channel === 'telegram') {
       let chatId = customer.telegram_chat_id || customer.telegram_id;
 
       if (!chatId && customer.phone) {
         const phoneDigits = customer.phone.replace(/\D/g, '');
-        console.log('[sendPortalLink] Looking up Telegram user by phone:', customer.phone);
         const phoneMatch = await query(
           `SELECT telegram_id, phone FROM profiles
            WHERE telegram_id IS NOT NULL
@@ -220,7 +215,6 @@ export async function sendPortalLink(req: Request, res: Response) {
         );
         if (phoneMatch.rows.length > 0) {
           chatId = phoneMatch.rows[0].telegram_id;
-          console.log('[sendPortalLink] Matched Telegram user by phone:', chatId);
         }
       }
 

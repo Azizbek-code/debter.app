@@ -11,8 +11,12 @@ export async function previewImport(req: Request, res: Response, next: NextFunct
     }
 
     const buffer = fs.readFileSync(req.file.path);
-    const rows = await importService.parseFile(buffer, req.file.mimetype);
-    fs.unlink(req.file.path, () => {});
+    let rows;
+    try {
+      rows = await importService.parseFile(buffer, req.file.mimetype);
+    } finally {
+      fs.unlink(req.file.path, () => {});
+    }
 
     if (rows.length === 0) {
       api.error(res, "Faylda ma'lumot topilmadi", 400);

@@ -73,16 +73,17 @@ async function ensurePendingActionsTable() {
 
 export class AIService {
   async processVoiceCommand(ownerId: string, audioFilePath: string) {
-    const transcription = await transcribeAudio(audioFilePath);
+    try {
+      const transcription = await transcribeAudio(audioFilePath);
 
-    await this.logUsage(ownerId, 'voice_command');
+      await this.logUsage(ownerId, 'voice_command');
 
-    const extracted = await this.extractFromTranscription(ownerId, transcription);
+      const extracted = await this.extractFromTranscription(ownerId, transcription);
 
-    // Clean up audio file
-    fs.unlink(audioFilePath, () => {});
-
-    return { transcription, extracted };
+      return { transcription, extracted };
+    } finally {
+      fs.unlink(audioFilePath, () => {});
+    }
   }
 
   /**
@@ -179,12 +180,12 @@ Faqat JSON qaytar. Agar biror narsa aniq ko'rinmasa, null qo'y.`;
     await this.logUsage(ownerId, 'receipt_scan');
     await this.logScan(ownerId, 'receipt_scan', { file: imageFilePath });
 
-    fs.unlink(imageFilePath, () => {});
-
     try {
       return extractJson(result);
     } catch {
       return { raw_text: result };
+    } finally {
+      fs.unlink(imageFilePath, () => {});
     }
   }
 
@@ -219,8 +220,6 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
     await this.logUsage(ownerId, 'ledger_migration');
     await this.logScan(ownerId, 'ledger_migration', { file: imageFilePath });
 
-    fs.unlink(imageFilePath, () => {});
-
     try {
       const entries = extractJson(result);
 
@@ -242,6 +241,8 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
       return { entries: enriched, remaining_scans: 5 - parseInt(usageCount.rows[0].count) - 1 };
     } catch {
       return { raw_text: result, remaining_scans: 5 - parseInt(usageCount.rows[0].count) - 1 };
+    } finally {
+      fs.unlink(imageFilePath, () => {});
     }
   }
 
@@ -389,28 +390,48 @@ MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar ti
 
     if (customers.rows.length === 0) return null;
 
-    const extractionPrompt = `Quyidagi matnda tilga olingan mijoz (qarzdor) ismini aniqlang.
-Matn: "${message}"
+    // Resolve the debtor without an LLM round-trip:
+    // 1) Token overlap — customer name tokens present verbatim in the message.
+    const words = new Set(
+      message.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2)
+    );
 
-JSON formatida qaytar:
-{"customer_name": "ism yoki null"}
+    let best: any = null;
+    let bestScore = 0;
+    let bestHitTokens = 0;
 
-Faqat JSON qaytar. Ism aniq bo'lmasa, customer_name ga null qo'y.`;
-
-    let extractedName: string | null = null;
-    try {
-      const raw = await chatCompletion([{ role: 'user', content: extractionPrompt }], { temperature: 0.1 });
-      const parsed = extractJson(raw);
-      extractedName = parsed?.customer_name || null;
-    } catch {
-      extractedName = null;
+    for (const c of customers.rows) {
+      const tokens = String(c.name).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      if (tokens.length === 0) continue;
+      const hitTokens = tokens.filter((t: string) => words.has(t)).length;
+      const score = hitTokens / tokens.length;
+      if (
+        score > bestScore ||
+        (score === bestScore && score > 0 && hitTokens > bestHitTokens)
+      ) {
+        best = c;
+        bestScore = score;
+        bestHitTokens = hitTokens;
+      }
     }
 
-    if (!extractedName) return null;
+    if (best && bestScore >= 0.5) {
+      return { customer: best, confidence: 0.5 + bestScore / 2 };
+    }
 
-    const best = findBestMatch(customers.rows, extractedName);
-    if (best.match && best.confidence > 0.5) {
-      return { customer: best.match, confidence: best.confidence };
+    // 2) Per-word fuzzy fallback — catches partial or typo'd names
+    //    (e.g. "Qodir" -> "Qodirov").
+    let fuzzyBest: { match: any; confidence: number } | null = null;
+    for (const word of words) {
+      if (word.length < 3) continue;
+      const res = findBestMatch(customers.rows, word);
+      if (res.match && res.confidence > (fuzzyBest?.confidence ?? 0)) {
+        fuzzyBest = { match: res.match, confidence: res.confidence };
+      }
+    }
+
+    if (fuzzyBest && fuzzyBest.confidence > 0.6) {
+      return { customer: fuzzyBest.match, confidence: fuzzyBest.confidence };
     }
 
     return null;

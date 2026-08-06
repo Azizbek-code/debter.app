@@ -39,6 +39,9 @@ export async function transcribeAudio(filePath: string): Promise<string> {
       file,
       model: 'whisper-large-v3',
       language: 'uz',
+      temperature: 0,
+      prompt:
+        "Ushbu audiodagi har bir so'z, harf va ibora AYNAN eshitilganicha (fonetik tarzda) yozilishi shart. O'zingizdan mantiqan to'g'rilamang, grammatik xatolarni tuzatmang, so'zlarni almashtirmang va harflarni tushirib qoldirmang. Dialekt va so'zlashuv iboralari qanday talaffuz qilingan bo'lsa, xuddi shunday harfma-harf yozilsin.",
       response_format: 'text',
     }),
     30000,
@@ -68,13 +71,17 @@ export async function chatCompletionStream(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options?: { temperature?: number; max_tokens?: number }
 ) {
-  const stream = await groq.chat.completions.create({
-    model: 'llama-3.3-70b-versatile',
-    messages,
-    temperature: options?.temperature ?? 0.7,
-    max_tokens: options?.max_tokens ?? 1024,
-    stream: true,
-  });
+  const stream = await withTimeout(
+    groq.chat.completions.create({
+      model: 'llama-3.3-70b-versatile',
+      messages,
+      temperature: options?.temperature ?? 0.7,
+      max_tokens: options?.max_tokens ?? 1024,
+      stream: true,
+    }),
+    30000,
+    'Chat stream'
+  );
   return stream;
 }
 

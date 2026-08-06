@@ -817,10 +817,12 @@ async function handleVoiceMessage(message: TelegramMessage): Promise<void> {
     fs.writeFileSync(tmpPath, fileBuffer);
 
     // Transcribe
-    const transcription = await transcribeAudio(tmpPath);
-
-    // Clean up
-    fs.unlink(tmpPath, () => {});
+    let transcription: string;
+    try {
+      transcription = await transcribeAudio(tmpPath);
+    } finally {
+      fs.unlink(tmpPath, () => {});
+    }
 
     if (!transcription || transcription.trim().length === 0) {
       await sendTelegramMessage(chatId, 'Ovozli xabarni tanib bo\'lmadi. Qayta urinib ko\'ring.');

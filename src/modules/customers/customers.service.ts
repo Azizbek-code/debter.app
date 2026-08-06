@@ -161,7 +161,6 @@ export class CustomersService {
 
   async update(ownerId: string, customerId: string, data: Partial<{ name: string; email: string; phone: string; business_info: string; notes: string }>) {
     const encEnabled = await this.isEncryptionEnabled(ownerId);
-    console.log('[CustomersService.update] ownerId:', ownerId, 'encEnabled:', encEnabled, 'data:', data);
 
     if (encEnabled) {
       const fields: string[] = [];
@@ -241,15 +240,12 @@ export class CustomersService {
 
     values.push(customerId, ownerId);
     const sql = `UPDATE customers SET ${fields.join(', ')} WHERE id = $${paramCount} AND owner_id = $${paramCount + 1} AND deleted_at IS NULL RETURNING *`;
-    console.log('[CustomersService.update] PLAINTEXT PATH - SQL:', sql);
-    console.log('[CustomersService.update] PLAINTEXT PATH - values:', values);
     const result = await query(sql, values);
 
     if (result.rows.length === 0) {
       throw Object.assign(new Error('Mijoz topilmadi'), { statusCode: 404 });
     }
 
-    console.log('[CustomersService.update] PLAINTEXT PATH - result:', result.rows[0]);
     return result.rows[0];
   }
 

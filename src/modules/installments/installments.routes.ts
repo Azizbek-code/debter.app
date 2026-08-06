@@ -16,16 +16,17 @@ router.get('/overdue', controller.getOverdue);
 // Contracts CRUD
 router.get('/', controller.listContracts);
 router.post('/', validate(createContractSchema), controller.createContract);
+
+// Templates
+router.get('/templates/list', controller.listTemplates);
+router.post('/templates', validate(createTemplateSchema), controller.createTemplate);
+router.delete('/templates/:id', controller.deleteTemplate);
+
 router.get('/:id', controller.getContract);
 router.get('/:id/contract-text', controller.generateContractText);
 router.delete('/:id', controller.cancelContract);
 
 // Payments
 router.post('/payments/:paymentId', validate(recordPaymentSchema), controller.recordPayment);
-
-// Templates
-router.get('/templates/list', controller.listTemplates);
-router.post('/templates', validate(createTemplateSchema), controller.createTemplate);
-router.delete('/templates/:id', controller.deleteTemplate);
 
 export default router;
