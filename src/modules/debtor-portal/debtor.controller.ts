@@ -268,7 +268,7 @@ export async function sendPortalLink(req: Request, res: Response) {
 export async function getQRDeepLink(req: Request, res: Response) {
   try {
     const ownerId = req.user!.userId;
-    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debteraibot';
     const deepLink = `https://t.me/${botUsername}?start=shop_${ownerId}`;
 
     success(res, {

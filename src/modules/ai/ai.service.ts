@@ -320,7 +320,11 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
             `<pending_action type="${intent}" debtor="${resolution.customer.name}" ` +
             `amount="${summary.balance}" debt_id="${summary.debtId || ''}"/>`;
 
-          return this.singleChunkStream(`${confirmText}\n${tag}`);
+          return this.singleChunkStream(`${confirmText}\n${tag}`, {
+            type: intent,
+            customer_name: resolution.customer.name,
+            amount: summary.balance,
+          });
         }
       }
     }
@@ -370,8 +374,11 @@ MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar ti
     );
   }
 
-  private async *singleChunkStream(text: string) {
-    yield { choices: [{ delta: { content: text } }] } as any;
+  private async *singleChunkStream(
+    text: string,
+    action?: { type: 'close_debt' | 'delete_debt'; customer_name: string; amount: number }
+  ) {
+    yield { choices: [{ delta: { content: text } }], action } as any;
   }
 
   private async resolveDebtor(ownerId: string, message: string) {

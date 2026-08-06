@@ -689,7 +689,7 @@ async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
   }
 
   const profile = user.rows[0];
-  const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+  const botUsername = env.TELEGRAM_BOT_USERNAME || 'debteraibot';
   const qrLink = `https://t.me/${botUsername}?start=shop_${profile.id}`;
 
   const stats = await query(

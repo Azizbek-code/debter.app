@@ -104,7 +104,7 @@ export class AIController {
       for await (const chunk of stream) {
         const content = chunk.choices[0]?.delta?.content;
         if (content) {
-          res.write(`data: ${JSON.stringify({ content: stripPendingActionTags(content) })}\n\n`);
+          res.write(`data: ${JSON.stringify({ content: stripPendingActionTags(content), action: chunk.action || undefined })}\n\n`);
         }
       }
 
@@ -125,11 +125,13 @@ export class AIController {
       const { message } = req.body;
       const stream = await aiService.chat(req.user!.userId, message);
       let reply = '';
+      let action: any = null;
       for await (const chunk of stream) {
         const content = chunk.choices[0]?.delta?.content;
         if (content) reply += content;
+        if (chunk.action) action = chunk.action;
       }
-      api.success(res, { data: { reply: stripPendingActionTags(reply) } });
+      api.success(res, { data: { reply: stripPendingActionTags(reply), action } });
     } catch (error) {
       next(error);
     }

@@ -70,7 +70,12 @@ export class CustomersService {
     const countResult = await query(countSql, countParams);
 
     return {
-      customers: result.rows.map(row => this.decryptRow(row, ownerId)),
+      customers: result.rows.map(row => {
+        const decrypted = this.decryptRow(row, ownerId);
+        decrypted.total_debt = parseFloat(decrypted.total_debt) || 0;
+        decrypted.total_paid = parseFloat(decrypted.total_paid) || 0;
+        return decrypted;
+      }),
       total: parseInt(countResult.rows[0].count),
       page,
       limit,
@@ -100,6 +105,8 @@ export class CustomersService {
     );
 
     const customer = this.decryptRow(result.rows[0], ownerId);
+    customer.total_debt = parseFloat(customer.total_debt) || 0;
+    customer.total_paid = parseFloat(customer.total_paid) || 0;
     const decryptedTx = transactions.rows.map(tx => this.decryptTransactionRow(tx, ownerId));
 
     return { ...customer, transactions: decryptedTx };

@@ -89,7 +89,7 @@ export async function notifyDebtorInvite(params: {
     if (owner.rows.length === 0) return { channel: 'none', success: false };
 
     const shopName = owner.rows[0].business_name || owner.rows[0].full_name;
-    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debter_ai_bot';
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debteraibot';
     const deepLink = `https://t.me/${botUsername}?start=shop_${ownerId}`;
 
     if (customerPhone) {
