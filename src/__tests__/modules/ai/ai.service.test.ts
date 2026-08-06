@@ -3,9 +3,12 @@ jest.mock('../../../config/database', () => ({
 }));
 
 jest.mock('../../../modules/ai/groq.client', () => ({
-  transcribeAudio: jest.fn(),
   chatCompletion: jest.fn(),
   chatCompletionStream: jest.fn(),
+}));
+
+jest.mock('../../../modules/ai/gemini.client', () => ({
+  extractVoiceTransaction: jest.fn(),
   analyzeImage: jest.fn(),
 }));
 
@@ -17,12 +20,13 @@ jest.mock('fs', () => ({
 
 import { AIService, isConfirmation, detectClearIntent, stripPendingActionTags } from '../../../modules/ai/ai.service';
 import { query } from '../../../config/database';
-import { transcribeAudio, chatCompletion, chatCompletionStream } from '../../../modules/ai/groq.client';
+import { chatCompletion, chatCompletionStream } from '../../../modules/ai/groq.client';
+import { extractVoiceTransaction } from '../../../modules/ai/gemini.client';
 
 const mockQuery = query as jest.MockedFunction<typeof query>;
-const mockTranscribeAudio = transcribeAudio as jest.MockedFunction<typeof transcribeAudio>;
 const mockChatCompletion = chatCompletion as jest.MockedFunction<typeof chatCompletion>;
 const mockChatCompletionStream = chatCompletionStream as jest.MockedFunction<typeof chatCompletionStream>;
+const mockExtractVoiceTransaction = extractVoiceTransaction as jest.MockedFunction<typeof extractVoiceTransaction>;
 
 describe('AIService', () => {
   let service: AIService;
@@ -34,15 +38,12 @@ describe('AIService', () => {
 
   describe('processVoiceCommand', () => {
     it('extracts customer and amount from voice command', async () => {
-      mockTranscribeAudio.mockResolvedValue('Alisher 50000 qarz');
-      mockChatCompletion.mockResolvedValue(
-        JSON.stringify({
-          customer_name: 'Alisher',
-          amount: 50000,
-          type: 'debt',
-          confidence: 0.9,
-        })
-      );
+      mockExtractVoiceTransaction.mockResolvedValue({
+        mijoz: 'Alisher',
+        summa: 50000,
+        turi: 'qarz',
+        matn: 'Alisher 50000 qarz',
+      });
 
       // Mock logUsage
       mockQuery.mockResolvedValueOnce({ rows: [], command: '', rowCount: 0, oid: 0, fields: [] } as any);
@@ -62,7 +63,7 @@ describe('AIService', () => {
       expect(result.extracted.customer_name).toBe('Alisher');
       expect(result.extracted.amount).toBe(50000);
       expect(result.extracted.type).toBe('debt');
-      expect(mockTranscribeAudio).toHaveBeenCalledWith('/tmp/audio.mp3');
+      expect(mockExtractVoiceTransaction).toHaveBeenCalledWith('/tmp/audio.mp3');
     });
   });
 
@@ -106,7 +107,7 @@ describe('AIService', () => {
 
       const result = await service.extractVoiceText('owner-1', 'Azizbekdan 50 ming qarz');
 
-      expect(mockTranscribeAudio).not.toHaveBeenCalled();
+      expect(mockExtractVoiceTransaction).not.toHaveBeenCalled();
       expect(result.transcription).toBe('Azizbekdan 50 ming qarz');
       expect(result.extracted.customer_name).toBe('Azizbek');
       expect(result.extracted.amount).toBe(50000);

@@ -6,7 +6,7 @@ import { query } from '../../config/database';
 import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { hashPassword } from '../../utils/hash';
-import { chatCompletion, transcribeAudio } from '../ai/groq.client';
+import { chatCompletion } from '../ai/groq.client';
 import { AIService } from '../ai/ai.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -816,27 +816,22 @@ async function handleVoiceMessage(message: TelegramMessage): Promise<void> {
     const tmpPath = path.join(tmpDir, `voice_${Date.now()}_${message.from.id}.ogg`);
     fs.writeFileSync(tmpPath, fileBuffer);
 
-    // Transcribe
+    // Send audio directly to Gemini — transcription + extraction in one call.
+    // processVoiceCommand removes the temp file itself.
     let transcription: string;
+    let extracted: any;
     try {
-      transcription = await transcribeAudio(tmpPath);
-    } finally {
-      fs.unlink(tmpPath, () => {});
+      const result = await aiService.processVoiceCommand(user.id, tmpPath);
+      transcription = result.transcription;
+      extracted = result.extracted;
+    } catch (error: any) {
+      logger.error(`Voice processing error for telegram user ${telegramId}: ${error.message}`);
+      await sendTelegramMessage(chatId, 'Ovozli xabarni qayta ishlashda xatolik. Qayta urinib ko\'ring.');
+      return;
     }
 
     if (!transcription || transcription.trim().length === 0) {
       await sendTelegramMessage(chatId, 'Ovozli xabarni tanib bo\'lmadi. Qayta urinib ko\'ring.');
-      return;
-    }
-
-    // Extract transaction data from the transcription
-    let extracted;
-    try {
-      const result = await aiService.extractVoiceText(user.id, transcription);
-      extracted = result.extracted;
-    } catch (error: any) {
-      logger.error(`Voice extraction error for telegram user ${telegramId}: ${error.message}`);
-      await sendTelegramMessage(chatId, 'Ovozli xabarni qayta ishlashda xatolik. Qayta urinib ko\'ring.');
       return;
     }
 

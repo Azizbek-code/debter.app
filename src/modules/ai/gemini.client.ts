@@ -1,0 +1,163 @@
+import fs from 'fs';
+import path from 'path';
+import { GoogleGenAI } from '@google/genai';
+import { env } from '../../config/env';
+
+const MODEL = 'gemini-1.5-flash';
+
+const genAI = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label}: ${ms / 1000}s timeout`)), ms)
+    ),
+  ]);
+}
+
+// Rate-limit / transient-failure retry policy (exponential backoff + jitter).
+// The GenAI SDK applies this per HTTP request: retries 408/429/5xx up to 4
+// attempts with 1s → 2s → 4s backoff, ±50% jitter to avoid thundering herd.
+const RETRY_OPTIONS = {
+  attempts: 4,
+  initialDelay: 1,
+  maxDelay: 20,
+  expBase: 2,
+  jitter: 0.5,
+  httpStatusCodes: [408, 429, 500, 502, 503, 504],
+};
+
+const HTTP_OPTIONS = {
+  timeout: 45000,
+  retryOptions: RETRY_OPTIONS,
+};
+
+const MIME_MAP: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.webm': 'audio/webm',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+};
+
+function mimeFor(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  return MIME_MAP[ext] || 'application/octet-stream';
+}
+
+function extractJson(text: string): any {
+  const cleaned = text.replace(/```(?:json)?\s*/g, '').replace(/```\s*$/g, '').trim();
+  return JSON.parse(cleaned);
+}
+
+export interface VoiceTransaction {
+  mijoz: string | null;
+  summa: number | null;
+  turi: 'qarz' | "to'lov" | null;
+  matn: string | null;
+}
+
+const VOICE_SYSTEM_PROMPT = `Siz Debter AI yordamchisiz. Audiodan yoki rasm (OCR)dan mijoz ismi, qarz/to'lov summasi va turini aniqlaysiz. Lahjalarni (masalan: 'illi min' = 50000, 'kar ziyos' = qarz) to'g'ri o'zbekchaga ta'vil qiling va quyidagi JSON formatda qaytaring:
+{
+  "mijoz": string | null,
+  "summa": number | null,
+  "turi": "qarz" | "to'lov"
+}
+
+Qo'shimcha talab: audioni "matn" maydonida AYNAN eshitilganicha, harfma-harf (fonetik tarzda) transkripsiya qiling. O'zingizdan mantiqan to'g'rilamang, grammatik xatolarni tuzatmang, so'zlarni almashtirmang va harflarni tushirib qoldirmang. Dialekt va so'zlashuv iboralari qanday talaffuz qilingan bo'lsa, xuddi shunday harfma-harf yozilsin.`;
+
+/**
+ * Send an audio file directly to gemini-1.5-flash and parse the transaction
+ * JSON ({mijoz, summa, turi, matn}) in a single round-trip.
+ *
+ * Note: gemini-1.5-flash only reliably honors a JSON schema embedded in the
+ * prompt (system instruction), not the `responseSchema` config object — so the
+ * schema is provided via the prompt and `responseMimeType` is set to JSON.
+ */
+export async function extractVoiceTransaction(filePath: string): Promise<VoiceTransaction> {
+  const data = fs.readFileSync(filePath).toString('base64');
+
+  const response = await withTimeout(
+    genAI.models.generateContent({
+      model: MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'Berilgan audio buyruqni tahlil qiling va JSON qaytaring.' },
+            { inlineData: { mimeType: mimeFor(filePath), data } },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction: VOICE_SYSTEM_PROMPT,
+        responseMimeType: 'application/json',
+        temperature: 0,
+        httpOptions: HTTP_OPTIONS,
+      },
+    }),
+    30000,
+    'Audio tahlili'
+  );
+
+  const text = response.text || '';
+
+  let parsed: any;
+  try {
+    parsed = extractJson(text);
+  } catch {
+    return { mijoz: null, summa: null, turi: null, matn: text || null };
+  }
+
+  return {
+    mijoz: typeof parsed.mijoz === 'string' && parsed.mijoz.trim() ? parsed.mijoz : null,
+    summa: typeof parsed.summa === 'number' && parsed.summa > 0 ? parsed.summa : null,
+    turi:
+      parsed.turi === "to'lov" || parsed.turi === 'tolov'
+        ? "to'lov"
+        : parsed.turi === 'qarz'
+          ? 'qarz'
+          : null,
+    matn: typeof parsed.matn === 'string' ? parsed.matn : null,
+  };
+}
+
+/**
+ * Send an image to gemini-1.5-flash for OCR and return the JSON text.
+ * The caller provides a prompt describing the expected JSON shape.
+ */
+export async function analyzeImage(imageBase64: string, prompt: string): Promise<string> {
+  const response = await withTimeout(
+    genAI.models.generateContent({
+      model: MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType: 'image/jpeg', data: imageBase64 } },
+          ],
+        },
+      ],
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0,
+        httpOptions: HTTP_OPTIONS,
+      },
+    }),
+    45000,
+    'Rasm tahlili'
+  );
+
+  return response.text || '';
+}

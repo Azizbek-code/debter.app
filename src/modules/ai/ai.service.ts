@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { query } from '../../config/database';
-import { transcribeAudio, chatCompletion, chatCompletionStream, analyzeImage } from './groq.client';
+import { chatCompletion, chatCompletionStream } from './groq.client';
+import { extractVoiceTransaction, analyzeImage } from './gemini.client';
 import { fuzzySearchCustomers, findBestMatch } from '../../utils/fuzzyMatch';
 import { logger } from '../../utils/logger';
 
@@ -74,13 +75,19 @@ async function ensurePendingActionsTable() {
 export class AIService {
   async processVoiceCommand(ownerId: string, audioFilePath: string) {
     try {
-      const transcription = await transcribeAudio(audioFilePath);
+      // Send the audio directly to gemini-1.5-flash — transcription and
+      // transaction extraction happen in a single JSON round-trip.
+      const parsed = await extractVoiceTransaction(audioFilePath);
 
       await this.logUsage(ownerId, 'voice_command');
 
-      const extracted = await this.extractFromTranscription(ownerId, transcription);
+      const extracted = await this.resolveFromParsed(ownerId, {
+        customer_name: parsed.mijoz,
+        amount: parsed.summa,
+        type: parsed.turi === "to'lov" ? 'payment' : parsed.turi === 'qarz' ? 'debt' : null,
+      });
 
-      return { transcription, extracted };
+      return { transcription: parsed.matn || '', extracted };
     } finally {
       fs.unlink(audioFilePath, () => {});
     }
@@ -119,39 +126,65 @@ Faqat JSON qaytar, boshqa hech narsa yozma. Agar biror ma'lumot topilmasa, null 
       parsed = { customer_name: null, amount: null, type: null, confidence: 0 };
     }
 
-    // Entity Resolution: check existing customers before creating new one
-    if (parsed.customer_name) {
-      const customers = await query(
-        'SELECT id, name, phone FROM customers WHERE owner_id = $1 AND deleted_at IS NULL',
-        [ownerId]
-      );
+    return this.resolveFromParsed(ownerId, {
+      customer_name: parsed.customer_name,
+      amount: parsed.amount,
+      type: parsed.type,
+    });
+  }
 
-      const allMatches = fuzzySearchCustomers(customers.rows, parsed.customer_name);
+  /** Resolve a parsed transaction against the user's existing customers. */
+  private async resolveFromParsed(ownerId: string, parsed: {
+    customer_name: string | null;
+    amount: number | null;
+    type: 'debt' | 'payment' | null;
+  }): Promise<any> {
+    const resolution = parsed.customer_name
+      ? await this.resolveCustomerFromName(ownerId, parsed.customer_name)
+      : {};
 
-      if (allMatches.length === 1) {
-        parsed.matched_customer = allMatches[0];
-        parsed.match_confidence = 1;
-        parsed.resolution = 'exact';
-      } else if (allMatches.length > 1) {
-        parsed.matched_customer = allMatches[0];
-        parsed.match_confidence = 0.7;
-        parsed.candidates = allMatches.slice(0, 5);
-        parsed.resolution = 'multiple';
-      } else {
-        const bestMatch = findBestMatch(customers.rows, parsed.customer_name);
-        if (bestMatch.match && bestMatch.confidence > 0.5) {
-          parsed.matched_customer = bestMatch.match;
-          parsed.match_confidence = bestMatch.confidence;
-          parsed.resolution = 'fuzzy';
-        } else {
-          parsed.matched_customer = null;
-          parsed.match_confidence = 0;
-          parsed.resolution = 'not_found';
-        }
+    return { ...parsed, ...resolution };
+  }
+
+  private async resolveCustomerFromName(ownerId: string, customerName: string) {
+    const customers = await query(
+      'SELECT id, name, phone FROM customers WHERE owner_id = $1 AND deleted_at IS NULL',
+      [ownerId]
+    );
+
+    const allMatches = fuzzySearchCustomers(customers.rows, customerName);
+
+    if (allMatches.length === 1) {
+      return {
+        matched_customer: allMatches[0],
+        match_confidence: 1,
+        resolution: 'exact',
+        candidates: [],
+      };
+    } else if (allMatches.length > 1) {
+      return {
+        matched_customer: allMatches[0],
+        match_confidence: 0.7,
+        candidates: allMatches.slice(0, 5),
+        resolution: 'multiple',
+      };
+    } else {
+      const bestMatch = findBestMatch(customers.rows, customerName);
+      if (bestMatch.match && bestMatch.confidence > 0.5) {
+        return {
+          matched_customer: bestMatch.match,
+          match_confidence: bestMatch.confidence,
+          candidates: [],
+          resolution: 'fuzzy',
+        };
       }
+      return {
+        matched_customer: null,
+        match_confidence: 0,
+        candidates: [],
+        resolution: 'not_found',
+      };
     }
-
-    return parsed;
   }
 
   async identifyCustomer(ownerId: string, name: string) {
