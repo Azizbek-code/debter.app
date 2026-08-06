@@ -104,7 +104,11 @@
       "Bash(git remote *)",
       "Bash(ssh-keygen *)",
       "Bash(ssh -T git@github.com)",
-      "Bash(grep -E \"\\(app|index|server\\)\\\\.ts$\")"
+      "Bash(grep -E \"\\(app|index|server\\)\\\\.ts$\")",
+      "Bash(echo \"---EXIT:$?\")",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'✅ Plans: {len\\(d[\\\\\"data\\\\\"]\\)} plans returned'\\)\")",
+      "Bash(git commit *)",
+      "Bash(sudo -u postgres psql debter -c \"SELECT c.id, c.name, c.phone, c.phone_encrypted, c.owner_id, p.full_name as owner_name, p.encryption_enabled FROM customers c JOIN profiles p ON p.id = c.owner_id WHERE c.deleted_at IS NULL LIMIT 5;\")"
     ]
   }
 }
