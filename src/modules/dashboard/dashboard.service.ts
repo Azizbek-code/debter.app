@@ -5,7 +5,8 @@ export class DashboardService {
     const result = await query(
       `SELECT COALESCE(SUM(amount), 0) as today_paid
        FROM transactions
-       WHERE owner_id = $1 AND type = 'payment' AND DATE(created_at) = CURRENT_DATE`,
+       WHERE owner_id = $1 AND type = 'payment'
+         AND created_at >= CURRENT_DATE AND created_at < CURRENT_DATE + INTERVAL '1 day'`,
       [ownerId]
     );
     return parseFloat(result.rows[0].today_paid);
@@ -27,6 +28,39 @@ export class DashboardService {
     return parseFloat(result.rows[0].overdue_debt);
   }
 
+  private async getObligationMonth(ownerId: string) {
+    try {
+      const period = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Tashkent',
+        year: 'numeric',
+        month: '2-digit',
+      }).format(new Date());
+
+      const total = await query(
+        'SELECT COALESCE(SUM(amount), 0) as total FROM obligations WHERE owner_id = $1 AND active = TRUE',
+        [ownerId]
+      );
+      const paid = await query(
+        'SELECT COALESCE(SUM(amount), 0) as paid FROM obligation_payments WHERE owner_id = $1 AND period = $2',
+        [ownerId, period]
+      );
+
+      const monthTotal = parseInt(total.rows[0].total, 10);
+      const monthPaid = parseInt(paid.rows[0].paid, 10);
+      return {
+        obligation_month_total: monthTotal,
+        obligation_month_paid: monthPaid,
+        obligation_month_remaining: Math.max(0, monthTotal - monthPaid),
+      };
+    } catch {
+      return {
+        obligation_month_total: 0,
+        obligation_month_paid: 0,
+        obligation_month_remaining: 0,
+      };
+    }
+  }
+
   async getTmaDashboard(ownerId: string) {
     const stats = await query(
       `SELECT
@@ -43,13 +77,14 @@ export class DashboardService {
 
     const todayTx = await query(
       `SELECT COUNT(*) FROM transactions
-       WHERE owner_id = $1 AND DATE(created_at) = CURRENT_DATE`,
+       WHERE owner_id = $1 AND created_at >= CURRENT_DATE AND created_at < CURRENT_DATE + INTERVAL '1 day'`,
       [ownerId]
     );
 
-    const [todayPaid, overdueDebt] = await Promise.all([
+    const [todayPaid, overdueDebt, obligationMonth] = await Promise.all([
       this.getTodayPaid(ownerId),
       this.getOverdueDebt(ownerId),
+      this.getObligationMonth(ownerId),
     ]);
 
     return {
@@ -60,6 +95,7 @@ export class DashboardService {
       today_paid: todayPaid,
       customer_count: parseInt(customerCount.rows[0].count),
       today_transactions: parseInt(todayTx.rows[0].count),
+      ...obligationMonth,
     };
   }
 
