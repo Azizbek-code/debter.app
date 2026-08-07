@@ -87,7 +87,7 @@ export async function getUsage(req: Request, res: Response) {
   try {
     const usage = await subscriptionService.getUserUsage(req.user!.userId);
     const limits = await subscriptionService.getUserLimits(req.user!.userId);
-    success(res, { data: { usage, limits: limits.limits, plan: limits.plan } });
+    success(res, { data: { usage, limits: limits.limits, plan: limits.plan, features: limits.features, trial: limits.trial } });
   } catch (err: any) {
     error(res, err.message, 500);
   }

@@ -78,43 +78,94 @@ export async function cancelSubscription(userId: string) {
   return rows[0];
 }
 
+function trialInfo(trialEndsAt: Date | null): {
+  active: boolean;
+  ends_at: string | null;
+  days_left: number;
+} {
+  if (!trialEndsAt) {
+    return { active: false, ends_at: null, days_left: 0 };
+  }
+  const active = new Date(trialEndsAt).getTime() > Date.now();
+  const daysLeft = active
+    ? Math.max(1, Math.ceil((new Date(trialEndsAt).getTime() - Date.now()) / 86400000))
+    : 0;
+  return { active, ends_at: trialEndsAt.toISOString(), days_left: daysLeft };
+}
+
+async function getTrialEndsAt(userId: string): Promise<Date | null> {
+  const { rows } = await pool.query('SELECT trial_ends_at FROM profiles WHERE id = $1', [userId]);
+  return rows[0]?.trial_ends_at ?? null;
+}
+
+async function getAllFeatures(): Promise<string[]> {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT feat FROM subscription_plans sp,
+       jsonb_array_elements_text(sp.features) AS feat
+     WHERE sp.is_active = true`
+  );
+  return rows.map((r) => r.feat);
+}
+
 export async function getUserLimits(userId: string) {
   const subscription = await getUserSubscription(userId);
   const usage = await getUserUsage(userId);
+  const trialEndsAt = await getTrialEndsAt(userId);
+  const trial = trialInfo(trialEndsAt);
 
-  if (!subscription) {
-    const { rows: freePlan } = await pool.query(
-      `SELECT max_customers, max_transactions_monthly, max_ai_calls_monthly, features FROM subscription_plans WHERE name = 'free' LIMIT 1`
-    );
-    const plan = freePlan[0] || { max_customers: 5, max_transactions_monthly: 50, max_ai_calls_monthly: 10, features: ['manual_entry', 'basic_reports'] };
+  const usageData = {
+    customers_count: usage.customers_count,
+    transactions_count: usage.transactions_count,
+    ai_calls_count: usage.ai_calls_count,
+  };
+
+  // Paid subscription wins over trial.
+  if (subscription) {
     return {
-      plan: 'free',
-      limits: { max_customers: plan.max_customers, max_transactions_monthly: plan.max_transactions_monthly, max_ai_calls_monthly: plan.max_ai_calls_monthly },
-      usage: { customers_count: usage.customers_count, transactions_count: usage.transactions_count, ai_calls_count: usage.ai_calls_count },
-      features: plan.features || ['manual_entry', 'basic_reports'],
+      plan: subscription.plan_name,
+      limits: {
+        max_customers: subscription.max_customers,
+        max_transactions_monthly: subscription.max_transactions_monthly,
+        max_ai_calls_monthly: subscription.max_ai_calls_monthly,
+      },
+      usage: usageData,
+      features: subscription.features || [],
+      trial,
+      subscription: {
+        id: subscription.id,
+        status: subscription.status,
+        billing_period: subscription.billing_period,
+        current_period_end: subscription.current_period_end,
+      },
     };
   }
 
+  // Active 7-day trial → full access, everything unlocked.
+  if (trial.active) {
+    const features = await getAllFeatures();
+    return {
+      plan: 'trial',
+      limits: {
+        max_customers: -1,
+        max_transactions_monthly: -1,
+        max_ai_calls_monthly: -1,
+      },
+      usage: usageData,
+      features,
+      trial,
+    };
+  }
+
+  const { rows: freePlan } = await pool.query(
+    `SELECT max_customers, max_transactions_monthly, max_ai_calls_monthly, features FROM subscription_plans WHERE name = 'free' LIMIT 1`
+  );
+  const plan = freePlan[0] || { max_customers: 5, max_transactions_monthly: 50, max_ai_calls_monthly: 10, features: ['manual_entry', 'basic_reports'] };
   return {
-    plan: subscription.plan_name,
-    limits: {
-      max_customers: subscription.max_customers,
-      max_transactions_monthly: subscription.max_transactions_monthly,
-      max_ai_calls_monthly: subscription.max_ai_calls_monthly,
-    },
-    usage: {
-      customers_count: usage.customers_count,
-      transactions_count: usage.transactions_count,
-      ai_calls_count: usage.ai_calls_count,
-    },
-    features: subscription.features || [],
-    subscription: {
-      id: subscription.id,
-      status: subscription.status,
-      billing_period: subscription.billing_period,
-      current_period_end: subscription.current_period_end,
-      cancel_at_period_end: subscription.cancel_at_period_end,
-    },
+    plan: 'free',
+    limits: { max_customers: plan.max_customers, max_transactions_monthly: plan.max_transactions_monthly, max_ai_calls_monthly: plan.max_ai_calls_monthly },
+    usage: usageData,
+    features: plan.features || ['manual_entry', 'basic_reports'],
+    trial,
   };
 }
 
