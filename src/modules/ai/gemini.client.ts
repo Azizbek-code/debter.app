@@ -3,7 +3,7 @@ import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env';
 
-const MODEL = 'gemini-1.5-flash';
+const MODEL = 'gemini-3.5-flash';
 
 const genAI = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 
@@ -77,10 +77,10 @@ const VOICE_SYSTEM_PROMPT = `Siz Debter AI yordamchisiz. Audiodan yoki rasm (OCR
 Qo'shimcha talab: audioni "matn" maydonida AYNAN eshitilganicha, harfma-harf (fonetik tarzda) transkripsiya qiling. O'zingizdan mantiqan to'g'rilamang, grammatik xatolarni tuzatmang, so'zlarni almashtirmang va harflarni tushirib qoldirmang. Dialekt va so'zlashuv iboralari qanday talaffuz qilingan bo'lsa, xuddi shunday harfma-harf yozilsin.`;
 
 /**
- * Send an audio file directly to gemini-1.5-flash and parse the transaction
+ * Send an audio file directly to the Gemini model and parse the transaction
  * JSON ({mijoz, summa, turi, matn}) in a single round-trip.
  *
- * Note: gemini-1.5-flash only reliably honors a JSON schema embedded in the
+ * Note: the model only reliably honors a JSON schema embedded in the
  * prompt (system instruction), not the `responseSchema` config object — so the
  * schema is provided via the prompt and `responseMimeType` is set to JSON.
  */
@@ -133,7 +133,7 @@ export async function extractVoiceTransaction(filePath: string): Promise<VoiceTr
 }
 
 /**
- * Send an image to gemini-1.5-flash for OCR and return the JSON text.
+ * Send an image to the Gemini model for OCR and return the JSON text.
  * The caller provides a prompt describing the expected JSON shape.
  */
 export async function analyzeImage(imageBase64: string, prompt: string): Promise<string> {

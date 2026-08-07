@@ -75,7 +75,7 @@ async function ensurePendingActionsTable() {
 export class AIService {
   async processVoiceCommand(ownerId: string, audioFilePath: string) {
     try {
-      // Send the audio directly to gemini-1.5-flash — transcription and
+      // Send the audio directly to the Gemini model — transcription and
       // transaction extraction happen in a single JSON round-trip.
       const parsed = await extractVoiceTransaction(audioFilePath);
 
