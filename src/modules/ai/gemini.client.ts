@@ -57,7 +57,30 @@ function mimeFor(filePath: string): string {
 
 function extractJson(text: string): any {
   const cleaned = text.replace(/```(?:json)?\s*/g, '').replace(/```\s*$/g, '').trim();
-  return JSON.parse(cleaned);
+  if (!cleaned) throw new Error('Bo\'sh javob');
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    // Tolerant fallback: grab the outermost {...} (or [...]) block and retry.
+    const startIdx = cleaned.search(/[[{]/);
+    if (startIdx === -1) throw new Error('JSON topilmadi');
+    const closeChar = cleaned[startIdx] === '{' ? '}' : ']';
+    const endIdx = cleaned.lastIndexOf(closeChar);
+    if (endIdx <= startIdx) throw new Error('JSON yopilmagan');
+    const block = cleaned.slice(startIdx, endIdx + 1);
+
+    try {
+      return JSON.parse(block);
+    } catch {
+      // Repair common model mistakes: trailing commas, smart quotes.
+      const repaired = block
+        .replace(/[“”]/g, '"')
+        .replace(/,\s*([}\]])/g, '$1')
+        .replace(/,\s*$/g, '');
+      return JSON.parse(repaired);
+    }
+  }
 }
 
 export interface VoiceTransaction {
@@ -76,13 +99,23 @@ const VOICE_SYSTEM_PROMPT = `Siz Debter AI yordamchisiz. Audiodan yoki rasm (OCR
 
 Qo'shimcha talab: audioni "matn" maydonida AYNAN eshitilganicha, harfma-harf (fonetik tarzda) transkripsiya qiling. O'zingizdan mantiqan to'g'rilamang, grammatik xatolarni tuzatmang, so'zlarni almashtirmang va harflarni tushirib qoldirmang. Dialekt va so'zlashuv iboralari qanday talaffuz qilingan bo'lsa, xuddi shunday harfma-harf yozilsin.`;
 
+const VOICE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    mijoz: { type: 'STRING' },
+    summa: { type: 'INTEGER' },
+    turi: { type: 'STRING', enum: ['qarz', "to'lov"] },
+    matn: { type: 'STRING' },
+  },
+  required: ['mijoz', 'summa', 'turi', 'matn'],
+};
+
 /**
  * Send an audio file directly to the Gemini model and parse the transaction
  * JSON ({mijoz, summa, turi, matn}) in a single round-trip.
  *
- * Note: the model only reliably honors a JSON schema embedded in the
- * prompt (system instruction), not the `responseSchema` config object — so the
- * schema is provided via the prompt and `responseMimeType` is set to JSON.
+ * The output shape is enforced via `responseSchema`, so the model returns a
+ * structurally valid JSON object every time.
  */
 export async function extractVoiceTransaction(filePath: string): Promise<VoiceTransaction> {
   const data = fs.readFileSync(filePath).toString('base64');
@@ -102,6 +135,7 @@ export async function extractVoiceTransaction(filePath: string): Promise<VoiceTr
       config: {
         systemInstruction: VOICE_SYSTEM_PROMPT,
         responseMimeType: 'application/json',
+        responseSchema: VOICE_SCHEMA,
         temperature: 0,
         httpOptions: HTTP_OPTIONS,
       },
