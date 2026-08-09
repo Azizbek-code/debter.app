@@ -4,6 +4,7 @@ import { chatCompletion, chatCompletionStream } from './groq.client';
 import { extractVoiceTransaction, analyzeImage } from './gemini.client';
 import { fuzzySearchCustomers, findBestMatch } from '../../utils/fuzzyMatch';
 import { logger } from '../../utils/logger';
+import { getOutstandingBalance, assertPaymentWithinBalance } from '../../utils/debtBalance';
 import { DashboardService } from '../dashboard/dashboard.service';
 
 function extractJson(text: string): any {
@@ -359,9 +360,12 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
     description?: string;
   }>) {
     const results = [];
+    // Running outstanding per customer so a payment never exceeds the debt,
+    // counting debts added earlier in this same batch.
+    const balances = new Map<string, number>();
 
     for (const entry of entries) {
-      let customerId = entry.customer_id;
+      let customerId = entry.customer_id || '';
 
       if (!customerId) {
         // Create customer if not matched
@@ -370,6 +374,18 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
           [ownerId, entry.customer_name]
         );
         customerId = newCustomer.rows[0].id;
+      }
+
+      if (!balances.has(customerId)) {
+        balances.set(customerId, await getOutstandingBalance(ownerId, customerId));
+      }
+      const currentBalance = balances.get(customerId)!;
+
+      if (entry.type === 'payment') {
+        assertPaymentWithinBalance(entry.amount, currentBalance);
+        balances.set(customerId, currentBalance - entry.amount);
+      } else {
+        balances.set(customerId, currentBalance + entry.amount);
       }
 
       const tx = await query(
@@ -847,6 +863,12 @@ Qisqa va aniq tavsiya ber: qaysi mijozlardan to'lov olish kerak, umumiy holat qa
 
     if (!customerId) {
       throw Object.assign(new Error('Mijoz tanlanmadi'), { statusCode: 400 });
+    }
+
+    // A voice payment can never exceed the customer's outstanding balance.
+    if (data.type === 'payment') {
+      const balance = await getOutstandingBalance(ownerId, customerId);
+      assertPaymentWithinBalance(data.amount, balance);
     }
 
     const tx = await query(

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { pool, transaction } from '../../config/database';
 import { isEncrypted, decrypt } from '../../utils/encryption';
+import { getOutstandingBalance, assertPaymentWithinBalance } from '../../utils/debtBalance';
 import { logger } from '../../utils/logger';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -175,6 +176,10 @@ export async function reviewPaymentRequest(ownerId: string, requestId: string, a
     );
 
     if (rows[0] && action === 'approved') {
+      // Never allow a portal payment to exceed what the customer still owes.
+      const balance = await getOutstandingBalance(ownerId, rows[0].customer_id);
+      assertPaymentWithinBalance(rows[0].amount, balance);
+
       await client.query(
         `INSERT INTO transactions (owner_id, customer_id, amount, type, description, source)
          VALUES ($1, $2, $3, 'payment', $4, 'debtor_portal')`,

@@ -171,7 +171,7 @@ describe('AIService', () => {
           fields: [],
         } as any)
         .mockResolvedValueOnce({
-          rows: [{ id: 'tx2', amount: 15000, type: 'payment' }],
+          rows: [{ id: 'tx2', amount: 15000, type: 'debt' }],
           command: '',
           rowCount: 1,
           oid: 0,
@@ -181,7 +181,7 @@ describe('AIService', () => {
       const result = await service.confirmVoiceEntry('owner-1', {
         new_customer_name: 'Test Yangi',
         amount: 15000,
-        type: 'payment',
+        type: 'debt',
       });
 
       expect(mockQuery).toHaveBeenNthCalledWith(
@@ -197,6 +197,85 @@ describe('AIService', () => {
       await expect(
         service.confirmVoiceEntry('owner-1', { amount: 1000, type: 'debt' })
       ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('rejects a voice payment that exceeds the outstanding balance', async () => {
+      mockQuery.mockImplementation((async (sql: string) => {
+        if (sql.includes('as balance')) {
+          return Promise.resolve({ rows: [{ balance: '50000' }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+
+      await expect(
+        service.confirmVoiceEntry('owner-1', {
+          customer_id: 'c1',
+          amount: 80000,
+          type: 'payment',
+          transcription: 'Azizbek 80 ming berdi',
+        })
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      const insertCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('INSERT INTO transactions'));
+      expect(insertCall).toBeUndefined();
+    });
+
+    it('allows a voice payment within the outstanding balance', async () => {
+      mockQuery.mockImplementation((async (sql: string) => {
+        if (sql.includes('as balance')) {
+          return Promise.resolve({ rows: [{ balance: '50000' }] } as any);
+        }
+        if (sql.includes('INSERT INTO transactions')) {
+          return Promise.resolve({ rows: [{ id: 'tx1', amount: 50000, type: 'payment' }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+
+      const result = await service.confirmVoiceEntry('owner-1', {
+        customer_id: 'c1',
+        amount: 50000,
+        type: 'payment',
+        transcription: 'Azizbek 50 ming berdi',
+      });
+
+      expect(result.action_taken).toBe(true);
+      expect(result.transaction.id).toBe('tx1');
+    });
+  });
+
+  describe('confirmBatchEntries', () => {
+    it('rejects a payment entry that exceeds the outstanding balance', async () => {
+      mockQuery.mockImplementation((async (sql: string) => {
+        if (sql.includes('as balance')) {
+          return Promise.resolve({ rows: [{ balance: '30000' }] } as any);
+        }
+        return Promise.resolve({ rows: [{ id: 'tx1' }] } as any);
+      }) as any);
+
+      await expect(
+        service.confirmBatchEntries('owner-1', [
+          { customer_id: 'c1', customer_name: 'Aziz', amount: 100000, type: 'payment' },
+        ])
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('allows a payment entry when a debt was added earlier in the same batch', async () => {
+      mockQuery.mockImplementation((async (sql: string) => {
+        if (sql.includes('as balance')) {
+          return Promise.resolve({ rows: [{ balance: '0' }] } as any);
+        }
+        if (sql.includes('INSERT INTO transactions')) {
+          return Promise.resolve({ rows: [{ id: 'tx1' }] } as any);
+        }
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+
+      const result = await service.confirmBatchEntries('owner-1', [
+        { customer_id: 'c1', customer_name: 'Aziz', amount: 100000, type: 'debt' },
+        { customer_id: 'c1', customer_name: 'Aziz', amount: 40000, type: 'payment' },
+      ]);
+
+      expect(result.length).toBe(2);
     });
   });
 

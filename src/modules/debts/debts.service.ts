@@ -1,5 +1,6 @@
 import { query, transaction } from '../../config/database';
 import { encrypt, decrypt, encryptTransaction, isEncrypted } from '../../utils/encryption';
+import { getOutstandingBalance, assertPaymentWithinBalance } from '../../utils/debtBalance';
 import { CustomersService } from '../customers/customers.service';
 import { checkLimit } from '../subscription/subscription.service';
 
@@ -226,6 +227,10 @@ export class DebtsService {
       throw Object.assign(new Error('Mijoz topilmadi'), { statusCode: 404 });
     }
 
+    // A payment can never exceed the customer's outstanding balance.
+    const balance = await getOutstandingBalance(ownerId, data.customer_id);
+    assertPaymentWithinBalance(data.amount, balance);
+
     const encEnabled = await this.isEncryptionEnabled(ownerId);
 
     if (encEnabled) {
@@ -258,6 +263,18 @@ export class DebtsService {
     if (debt.rows.length === 0) {
       throw Object.assign(new Error('Qarz topilmadi'), { statusCode: 404 });
     }
+
+    // A payment on a specific debt can never exceed what is still owed on it.
+    const remainingRes = await query(
+      `SELECT t.amount - COALESCE((
+         SELECT SUM(p.amount) FROM transactions p
+         WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id
+           AND p.type = 'payment' AND p.created_at >= t.created_at), 0) as remaining
+       FROM transactions t WHERE t.id = $1 AND t.owner_id = $2`,
+      [debtId, ownerId]
+    );
+    const remaining = parseInt(remainingRes.rows[0]?.remaining || 0, 10);
+    assertPaymentWithinBalance(data.amount, remaining);
 
     const encEnabled = await this.isEncryptionEnabled(ownerId);
     const description = data.description || `Qarz #${debtId} uchun to'lov`;
