@@ -18,7 +18,7 @@ jest.mock('fs', () => ({
   readFileSync: jest.fn(() => Buffer.from('test')),
 }));
 
-import { AIService, isConfirmation, detectClearIntent, stripPendingActionTags } from '../../../modules/ai/ai.service';
+import { AIService, isConfirmation, detectClearIntent, detectReportIntent, formatFinancialSummary, stripPendingActionTags } from '../../../modules/ai/ai.service';
 import { query } from '../../../config/database';
 import { chatCompletion, chatCompletionStream } from '../../../modules/ai/groq.client';
 import { extractVoiceTransaction } from '../../../modules/ai/gemini.client';
@@ -304,6 +304,38 @@ describe('AIService', () => {
     });
   });
 
+  describe('detectReportIntent', () => {
+    it('detects report/stats requests', () => {
+      expect(detectReportIntent('Qarz holati qanday?')).toBe(true);
+      expect(detectReportIntent('bugun qancha qarz bor')).toBe(true);
+      expect(detectReportIntent('Umumiy hisobotimni ko\'rsat')).toBe(true);
+      expect(detectReportIntent('Jami qarz nechchta?')).toBe(true);
+    });
+
+    it('rejects regular chat messages', () => {
+      expect(detectReportIntent('Salom, nima gap?')).toBe(false);
+      expect(detectReportIntent('Bugun ob-havo qanday?')).toBe(false);
+      expect(detectReportIntent('Ikrom akaning qarzini yop')).toBe(false);
+    });
+  });
+
+  describe('formatFinancialSummary', () => {
+    it('renders all summary fields', () => {
+      const text = formatFinancialSummary({
+        total_debt: 28241080,
+        total_paid: 1350050,
+        outstanding: 26891030,
+        customer_count: 20,
+      });
+
+      expect(text).toContain('📊 Qarz holati');
+      expect(text).toContain('💰 Jami qarz:');
+      expect(text).toContain('✅ To\'langan:');
+      expect(text).toContain('📍 Qoldiq:');
+      expect(text).toContain('👥 Mijozlar: 20');
+    });
+  });
+
   describe('chat confirmation flow', () => {
     it('executes a pending close_debt when the user confirms', async () => {
       mockQuery.mockImplementation(((sql: string) => {
@@ -381,9 +413,6 @@ describe('AIService', () => {
         if (sql.includes('FROM pending_ai_actions WHERE owner_id')) {
           return Promise.resolve({ rows: [{ action_type: 'close_debt', customer_id: 'c1', debtor_name: 'Ikrom aka', amount: '500000', debt_id: 'd1' }] } as any);
         }
-        if (sql.includes('COUNT(DISTINCT customer_id')) {
-          return Promise.resolve({ rows: [{ total_debt: 0, total_paid: 0, customer_count: 0 }] } as any);
-        }
         return Promise.resolve({ rows: [] } as any);
       }) as any);
       mockChatCompletionStream.mockResolvedValue(
@@ -407,9 +436,6 @@ describe('AIService', () => {
     it('does not intercept regular chat messages', async () => {
       mockQuery.mockImplementation(((sql: string) => {
         if (sql.includes('FROM pending_ai_actions WHERE owner_id')) return Promise.resolve({ rows: [] } as any);
-        if (sql.includes('COUNT(DISTINCT customer_id')) {
-          return Promise.resolve({ rows: [{ total_debt: 0, total_paid: 0, customer_count: 0 }] } as any);
-        }
         return Promise.resolve({ rows: [] } as any);
       }) as any);
       mockChatCompletionStream.mockResolvedValue(
@@ -428,6 +454,52 @@ describe('AIService', () => {
       expect(mockChatCompletionStream).toHaveBeenCalled();
       const insertCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('INSERT INTO pending_ai_actions'));
       expect(insertCall).toBeUndefined();
+    });
+
+    it('answers report requests deterministically without calling the LLM', async () => {
+      mockQuery.mockImplementation(((sql: string) => {
+        if (sql.includes('FROM pending_ai_actions WHERE owner_id')) return Promise.resolve({ rows: [] } as any);
+        if (sql.includes("SUM(CASE WHEN type = 'debt'")) {
+          return Promise.resolve({ rows: [{ total_debt: '28241080', total_paid: '1350050' }] } as any);
+        }
+        if (sql.includes('FROM customers')) return Promise.resolve({ rows: [{ count: '20' }] } as any);
+        return Promise.resolve({ rows: [] } as any);
+      }) as any);
+
+      const stream = await service.chat('owner-1', 'Qarz holati qanday?');
+      let reply = '';
+      for await (const chunk of stream) {
+        reply += chunk.choices[0]?.delta?.content ?? '';
+      }
+
+      expect(reply).toContain('📊 Qarz holati');
+      expect(reply).toContain('💰 Jami qarz:');
+      expect(reply).toContain('👥 Mijozlar: 20');
+      expect(mockChatCompletionStream).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('audit logging', () => {
+    it('logs a voice insert to ai_action_logs', async () => {
+      mockQuery.mockImplementation((() => Promise.resolve({ rows: [{ id: 'tx1', amount: 50000, type: 'debt' }] } as any)) as any);
+
+      await service.confirmVoiceEntry('owner-1', {
+        customer_id: 'c1',
+        amount: 50000,
+        type: 'debt',
+        transcription: 'Azizbekdan 50 ming qarz',
+      });
+
+      const auditCall = mockQuery.mock.calls.find((c) => String(c[0]).includes('INSERT INTO ai_action_logs'));
+      expect(auditCall).toBeTruthy();
+      expect(auditCall![1]).toEqual([
+        'owner-1',
+        'voice_insert',
+        'voice',
+        'Azizbekdan 50 ming qarz',
+        JSON.stringify({ customer_id: 'c1', amount: 50000, type: 'debt' }),
+        true,
+      ]);
     });
   });
 });

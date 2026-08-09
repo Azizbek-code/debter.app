@@ -61,7 +61,12 @@ export class DashboardService {
     }
   }
 
-  async getTmaDashboard(ownerId: string) {
+  /**
+   * Single source of truth for the financial summary used by the TMA dashboard,
+   * the Telegram bot and the AI chat report flow. Amounts are always computed
+   * here in SQL — never by an LLM.
+   */
+  async getFinancialSummary(ownerId: string) {
     const stats = await query(
       `SELECT
         COALESCE(SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END), 0) as total_debt,
@@ -70,68 +75,67 @@ export class DashboardService {
       [ownerId]
     );
 
-    const customerCount = await query(
+    const customers = await query(
       'SELECT COUNT(*) FROM customers WHERE owner_id = $1 AND deleted_at IS NULL',
       [ownerId]
     );
 
+    const total_debt = Number(stats.rows?.[0]?.total_debt ?? 0);
+    const total_paid = Number(stats.rows?.[0]?.total_paid ?? 0);
+
+    return {
+      total_debt,
+      total_paid,
+      outstanding: total_debt - total_paid,
+      customer_count: Number(customers.rows?.[0]?.count ?? 0),
+    };
+  }
+
+  async getTmaDashboard(ownerId: string) {
     const todayTx = await query(
       `SELECT COUNT(*) FROM transactions
        WHERE owner_id = $1 AND created_at >= CURRENT_DATE AND created_at < CURRENT_DATE + INTERVAL '1 day'`,
       [ownerId]
     );
 
-    const [todayPaid, overdueDebt, obligationMonth] = await Promise.all([
+    const [summary, todayPaid, overdueDebt, obligationMonth] = await Promise.all([
+      this.getFinancialSummary(ownerId),
       this.getTodayPaid(ownerId),
       this.getOverdueDebt(ownerId),
       this.getObligationMonth(ownerId),
     ]);
 
     return {
-      total_debt: parseFloat(stats.rows[0].total_debt),
-      total_paid: parseFloat(stats.rows[0].total_paid),
-      outstanding_debt: parseFloat(stats.rows[0].total_debt) - parseFloat(stats.rows[0].total_paid),
+      total_debt: summary.total_debt,
+      total_paid: summary.total_paid,
+      outstanding_debt: summary.outstanding,
       overdue_debt: overdueDebt,
       today_paid: todayPaid,
-      customer_count: parseInt(customerCount.rows[0].count),
-      today_transactions: parseInt(todayTx.rows[0].count),
+      customer_count: summary.customer_count,
+      today_transactions: Number(todayTx.rows?.[0]?.count ?? 0),
       ...obligationMonth,
     };
   }
 
   async getStats(ownerId: string) {
-    const stats = await query(
-      `SELECT
-        COALESCE(SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END), 0) as total_debt,
-        COALESCE(SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0) as total_paid
-       FROM transactions WHERE owner_id = $1`,
-      [ownerId]
-    );
-
-    const customerCount = await query(
-      'SELECT COUNT(*) FROM customers WHERE owner_id = $1 AND deleted_at IS NULL',
-      [ownerId]
-    );
+    const [summary, todayPaid, overdueDebt] = await Promise.all([
+      this.getFinancialSummary(ownerId),
+      this.getTodayPaid(ownerId),
+      this.getOverdueDebt(ownerId),
+    ]);
 
     const pendingReminders = await query(
       "SELECT COUNT(*) FROM reminders WHERE owner_id = $1 AND status = 'pending'",
       [ownerId]
     );
 
-    const [todayPaid, overdueDebt] = await Promise.all([
-      this.getTodayPaid(ownerId),
-      this.getOverdueDebt(ownerId),
-    ]);
-
-    const { total_debt, total_paid } = stats.rows[0];
-
     return {
-      total_revenue: parseFloat(total_paid),
-      outstanding_debt: parseFloat(total_debt) - parseFloat(total_paid),
+      total_revenue: summary.total_paid,
+      outstanding_debt: summary.outstanding,
       overdue_debt: overdueDebt,
       today_paid: todayPaid,
-      customer_count: parseInt(customerCount.rows[0].count),
-      pending_reminders: parseInt(pendingReminders.rows[0].count),
+      customer_count: summary.customer_count,
+      pending_reminders: Number(pendingReminders.rows?.[0]?.count ?? 0),
     };
   }
 

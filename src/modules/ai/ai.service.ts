@@ -4,6 +4,7 @@ import { chatCompletion, chatCompletionStream } from './groq.client';
 import { extractVoiceTransaction, analyzeImage } from './gemini.client';
 import { fuzzySearchCustomers, findBestMatch } from '../../utils/fuzzyMatch';
 import { logger } from '../../utils/logger';
+import { DashboardService } from '../dashboard/dashboard.service';
 
 function extractJson(text: string): any {
   const cleaned = text.replace(/```(?:json)?\s*/g, '').replace(/```\s*$/g, '').trim();
@@ -29,6 +30,33 @@ export function detectClearIntent(message: string): 'close_debt' | 'delete_debt'
   if (isDelete && !isClose) return 'delete_debt';
   if (isClose) return 'close_debt';
   return isDelete ? 'delete_debt' : null;
+}
+
+// Report/stats requests (how much debt, what's left, totals...) are answered
+// deterministically from the database. LLMs must never do financial arithmetic —
+// they hallucinate sums and always report "everything paid" (see the bug where
+// the bot said total debt = 0 while the dashboard showed 28M+).
+const REPORT_INTENT_RE =
+  /\b(holat(?:i|im|ing|lar)?|hisobot(?:im|ing|ni|imni)?|statistik(?:a|asi)?|jami|qancha(?:ga|si)?|hisobim|hisobing|ko'rsat(?:ing|ay)?|kursat(?:ing|ay)?|umumiy|necha(?:y|ta)?)\b/i;
+
+export function detectReportIntent(message: string): boolean {
+  return REPORT_INTENT_RE.test(message);
+}
+
+export function formatFinancialSummary(summary: {
+  total_debt: number;
+  total_paid: number;
+  outstanding: number;
+  customer_count: number;
+}): string {
+  const money = (v: number) => `${v.toLocaleString('uz-UZ')} UZS`;
+  return [
+    '📊 Qarz holati',
+    `💰 Jami qarz: ${money(summary.total_debt)}`,
+    `✅ To'langan: ${money(summary.total_paid)}`,
+    `📍 Qoldiq: ${money(summary.outstanding)}`,
+    `👥 Mijozlar: ${summary.customer_count}`,
+  ].join('\n');
 }
 
 const CONFIRM_WORDS = new Set([
@@ -70,6 +98,50 @@ async function ensurePendingActionsTable() {
      )`
   );
   pendingTableEnsured = true;
+}
+
+const dashboardService = new DashboardService();
+
+let aiActionLogsEnsured = false;
+
+// Every AI-driven write is recorded in ai_action_logs so we can audit "who did
+// what, when, with which command" whenever numbers look wrong. A failed audit
+// write must never break the main operation, hence best-effort try/catch.
+async function ensureAiActionLogsTable() {
+  if (aiActionLogsEnsured) return;
+  await query(
+    `CREATE TABLE IF NOT EXISTS ai_action_logs (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       owner_id TEXT NOT NULL,
+       action_type TEXT NOT NULL,
+       source TEXT NOT NULL,
+       request_text TEXT,
+       payload JSONB NOT NULL,
+       success BOOLEAN NOT NULL DEFAULT TRUE,
+       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+     )`
+  );
+  aiActionLogsEnsured = true;
+}
+
+async function logAiAction(
+  ownerId: string,
+  actionType: string,
+  source: 'voice' | 'chat' | 'scan',
+  requestText: string,
+  payload: Record<string, unknown>,
+  success = true
+) {
+  try {
+    await ensureAiActionLogsTable();
+    await query(
+      `INSERT INTO ai_action_logs (owner_id, action_type, source, request_text, payload, success)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+      [ownerId, actionType, source, requestText, JSON.stringify(payload), success]
+    );
+  } catch (err) {
+    logger.warn('logAiAction failed', err);
+  }
 }
 
 export class AIService {
@@ -310,6 +382,14 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
       results.push(tx.rows[0]);
     }
 
+    await logAiAction(
+      ownerId,
+      'batch_insert',
+      'scan',
+      `${entries.length} ta yozuv tasdiqlandi`,
+      { count: entries.length, entries: entries.map((e) => ({ customer: e.customer_name, amount: e.amount, type: e.type })) }
+    );
+
     return results;
   }
 
@@ -363,6 +443,14 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
       }
     }
 
+    // Report/stats requests are answered deterministically from the database.
+    // Letting the LLM compute totals produces hallucinated numbers (e.g. the
+    // bot once reported "total debt = 0, everyone paid").
+    if (detectReportIntent(message)) {
+      const summary = await dashboardService.getFinancialSummary(ownerId);
+      return this.singleChunkStream(formatFinancialSummary(summary));
+    }
+
     // Get user's transaction context
     const recentTx = await query(
       `SELECT t.amount, t.type, t.description, t.created_at, COALESCE(c.name, 'Noma''lum') as customer_name
@@ -373,20 +461,13 @@ Faqat JSON array qaytar, boshqa narsa yozma.`;
       [ownerId]
     );
 
-    const stats = await query(
-      `SELECT
-        COALESCE(SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END), 0) as total_debt,
-        COALESCE(SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0) as total_paid,
-        COUNT(DISTINCT customer_id) as customer_count
-       FROM transactions WHERE owner_id = $1`,
-      [ownerId]
-    );
+    const stats = await dashboardService.getFinancialSummary(ownerId);
 
     const context = `Foydalanuvchi statistikasi:
-- Jami qarz: ${stats.rows[0].total_debt} UZS
-- Jami to'langan: ${stats.rows[0].total_paid} UZS
-- Qoldiq qarz: ${stats.rows[0].total_debt - stats.rows[0].total_paid} UZS
-- Mijozlar soni: ${stats.rows[0].customer_count}
+- Jami qarz: ${stats.total_debt} UZS
+- Jami to'langan: ${stats.total_paid} UZS
+- Qoldiq qarz: ${stats.outstanding} UZS
+- Mijozlar soni: ${stats.customer_count}
 
 So'nggi tranzaksiyalar:
 ${recentTx.rows.map((t: any) => `- ${t.customer_name}: ${t.type === 'debt' ? 'qarz' : 'to\'lov'} ${t.amount} UZS (${t.created_at})`).join('\n')}`;
@@ -397,7 +478,9 @@ Foydalanuvchining tranzaksiya ma'lumotlari:
 
 ${context}
 
-MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar tizim tomonidan maxsus tasdiqlash jarayoni orqali bajariladi. Hech qachon tranzaksiya yozma, o'chirma yoki o'zgartirma. Agar foydalanuvchi qarzni yopish/o'chirishni so'rasa, tizim buni hal qiladi — sen faqat umumiy savollarga javob ber.`;
+MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar tizim tomonidan maxsus tasdiqlash jarayoni orqali bajariladi. Hech qachon tranzaksiya yozma, o'chirma yoki o'zgartirma. Agar foydalanuvchi qarzni yopish/o'chirishni so'rasa, tizim buni hal qiladi — sen faqat umumiy savollarga javob ber.
+
+MUHIM: Hech qachon arifmetika hisoblama. Jami summalarni qo'shma, ayirma, o'zgartirma va "hammasi to'landi" kabi xulosalar chiqarma. Statistikadagi raqamlar aniq va to'g'ri — ularni aynan ko'chirib ishlat. Agar foydalanuvchi qarz holati yoki umumiy summa so'rasa, statistikadagi qiymatlarni keltir.`;
 
     return chatCompletionStream(
       [
@@ -537,6 +620,13 @@ MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar ti
         `DELETE FROM transactions WHERE owner_id = $1 AND customer_id = $2 AND type = 'debt'`,
         [ownerId, customerId]
       );
+      await logAiAction(
+        ownerId,
+        'delete_debt',
+        'chat',
+        `Qarzni o'chirish: ${debtorName}`,
+        { customer_id: customerId, debtor_name: debtorName, amount: action.amount }
+      );
       return `${debtorName}ning qarzi butunlay o'chirildi.`;
     }
 
@@ -558,6 +648,13 @@ MUHIM: Qarz yopish yoki o'chirish so'rovlarini O'ZING bajarma. Bunday amallar ti
       `INSERT INTO transactions (owner_id, customer_id, amount, type, description, source, ai_processed)
        VALUES ($1, $2, $3, 'payment', $4, 'ai', true)`,
       [ownerId, customerId, balance, 'AI buyrug\'i bilan qarz yopildi']
+    );
+    await logAiAction(
+      ownerId,
+      'close_debt',
+      'chat',
+      `Qarzni yopish: ${debtorName}`,
+      { customer_id: customerId, debtor_name: debtorName, amount: balance }
     );
 
     return `${debtorName}ning ${balance.toLocaleString('uz-UZ')} so'mlik qarzi butunlay yopildi.`;
@@ -727,39 +824,6 @@ Qisqa va aniq tavsiya ber: qaysi mijozlardan to'lov olish kerak, umumiy holat qa
     };
   }
 
-  async processVoiceAndExecute(ownerId: string, audioFilePath: string, selectedCustomerId?: string) {
-    const voiceResult = await this.processVoiceCommand(ownerId, audioFilePath);
-    const { extracted } = voiceResult;
-
-    if (!extracted.amount || !extracted.type) {
-      return { ...voiceResult, action_taken: false, reason: 'insufficient_data' };
-    }
-
-    let customerId = selectedCustomerId;
-
-    if (!customerId && extracted.resolution === 'exact' && extracted.matched_customer) {
-      customerId = extracted.matched_customer.id;
-    }
-
-    if (!customerId) {
-      return { ...voiceResult, action_taken: false, reason: 'customer_selection_needed' };
-    }
-
-    const txType = extracted.type === 'payment' ? 'payment' : 'debt';
-    const tx = await query(
-      `INSERT INTO transactions (owner_id, customer_id, amount, type, description, source, ai_processed)
-       VALUES ($1, $2, $3, $4, $5, 'voice', true)
-       RETURNING *`,
-      [ownerId, customerId, extracted.amount, txType, `Ovozli buyruq: "${voiceResult.transcription}"`]
-    );
-
-    return {
-      ...voiceResult,
-      action_taken: true,
-      transaction: tx.rows[0],
-    };
-  }
-
   /**
    * Save a voice entry that the user reviewed/edited on the client.
    * No re-transcription: uses the already-extracted values + user overrides.
@@ -796,6 +860,13 @@ Qisqa va aniq tavsiya ber: qaysi mijozlardan to'lov olish kerak, umumiy holat qa
         data.type,
         data.transcription ? `Ovozli buyruq: "${data.transcription}"` : null,
       ]
+    );
+    await logAiAction(
+      ownerId,
+      'voice_insert',
+      'voice',
+      data.transcription || '',
+      { customer_id: customerId, amount: data.amount, type: data.type, new_customer_name: data.new_customer_name }
     );
 
     return { transaction: tx.rows[0], action_taken: true };

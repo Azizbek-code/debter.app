@@ -7,7 +7,8 @@ import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { hashPassword } from '../../utils/hash';
 import { chatCompletion } from '../ai/groq.client';
-import { AIService } from '../ai/ai.service';
+import { AIService, detectReportIntent, formatFinancialSummary } from '../ai/ai.service';
+import { DashboardService } from '../dashboard/dashboard.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   sendTelegramMessage,
@@ -20,6 +21,7 @@ import {
 
 const aiService = new AIService();
 const notificationsService = new NotificationsService();
+const dashboardService = new DashboardService();
 
 interface TelegramUpdate {
   update_id: number;
@@ -740,15 +742,16 @@ async function handleTextMessage(message: TelegramMessage): Promise<void> {
   }
 
   try {
+    // Report/stats requests → deterministic DB summary. Never hand financial
+    // arithmetic to the LLM (it hallucinates totals — once claimed "0 qarz").
+    if (detectReportIntent(text)) {
+      const summary = await dashboardService.getFinancialSummary(user.id);
+      await sendTelegramMessage(chatId, formatFinancialSummary(summary));
+      return;
+    }
+
     // Get user context
-    const stats = await query(
-      `SELECT
-        COALESCE(SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END), 0) as total_debt,
-        COALESCE(SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0) as total_paid,
-        COUNT(DISTINCT customer_id) as customer_count
-       FROM transactions WHERE owner_id = $1`,
-      [user.id]
-    );
+    const stats = await dashboardService.getFinancialSummary(user.id);
 
     const recentTx = await query(
       `SELECT t.amount, t.type, t.description, t.created_at, c.name as customer_name
@@ -760,10 +763,10 @@ async function handleTextMessage(message: TelegramMessage): Promise<void> {
     );
 
     const context = `Foydalanuvchi statistikasi:
-- Jami qarz: ${stats.rows[0].total_debt} UZS
-- Jami to'langan: ${stats.rows[0].total_paid} UZS
-- Qoldiq qarz: ${stats.rows[0].total_debt - stats.rows[0].total_paid} UZS
-- Mijozlar soni: ${stats.rows[0].customer_count}
+- Jami qarz: ${stats.total_debt} UZS
+- Jami to'langan: ${stats.total_paid} UZS
+- Qoldiq qarz: ${stats.outstanding} UZS
+- Mijozlar soni: ${stats.customer_count}
 
 So'nggi tranzaksiyalar:
 ${recentTx.rows.map((t: any) => `- ${t.customer_name}: ${t.type === 'debt' ? 'qarz' : 'to\'lov'} ${t.amount} UZS`).join('\n')}`;
@@ -772,7 +775,9 @@ ${recentTx.rows.map((t: any) => `- ${t.customer_name}: ${t.type === 'debt' ? 'qa
 Foydalanuvchiga o'zbek tilida qisqa va foydali javob ber.
 Telegram uchun mos formatda (HTML) javob ber.
 
-${context}`;
+${context}
+
+MUHIM: Hech qachon arifmetika hisoblama. Jami summalarni qo'shma, ayirma, o'zgartirma va "hammasi to'landi" kabi xulosalar chiqarma. Statistikadagi raqamlar aniq va to'g'ri — ularni aynan ko'chirib ishlat.`;
 
     const response = await chatCompletion(
       [

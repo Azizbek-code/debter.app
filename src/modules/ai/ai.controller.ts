@@ -183,29 +183,6 @@ export class AIController {
     }
   }
 
-  async voiceAndExecute(req: Request, res: Response, next: NextFunction) {
-    try {
-      if (!req.file) {
-        api.error(res, 'Audio fayl yuklang', 400);
-        return;
-      }
-      const { selected_customer_id } = req.body;
-      const result = await aiService.processVoiceAndExecute(
-        req.user!.userId,
-        req.file.path,
-        selected_customer_id
-      );
-      await incrementUsage(req.user!.userId, 'ai_calls_count');
-      api.success(res, { data: result });
-    } catch (error: any) {
-      if (error.message?.includes('timeout')) {
-        api.error(res, 'Audio tahlili vaqti tugadi, qayta urinib ko\'ring', 408);
-      } else {
-        api.error(res, `Ovozli buyruqda xatolik: ${error.message || 'Noma\'lum xato'}`, 500);
-      }
-    }
-  }
-
   async confirmVoice(req: Request, res: Response, next: NextFunction) {
     try {
       const { transcription, customer_id, new_customer_name, amount, type } = req.body;
