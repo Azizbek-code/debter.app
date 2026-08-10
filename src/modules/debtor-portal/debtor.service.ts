@@ -14,7 +14,9 @@ export async function generateAccessToken(ownerId: string, customerId: string, p
   );
   if (!customerCheck[0]) throw new Error('Mijoz topilmadi yoki sizga tegishli emas');
 
-  const token = crypto.randomBytes(32).toString('hex');
+  // 16 random bytes -> 32 hex chars. Fits the Telegram deep-link "start"
+  // payload limit (64 chars) even with the "debtor_" prefix.
+  const token = crypto.randomBytes(16).toString('hex');
   const expiresAt = new Date();
   expiresAt.setMonth(expiresAt.getMonth() + 6);
 

@@ -178,6 +178,13 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
     return;
   }
 
+  // Check for personal portal deep link: /start debtor_<access_token>
+  const tokenLinkMatch = text.match(/\/start\s+debtor_(.+)/);
+  if (tokenLinkMatch) {
+    await handleDebtorTokenLink(message, tokenLinkMatch[1]);
+    return;
+  }
+
   // Check if user already linked as shop owner
   const existing = await query(
     'SELECT id, full_name FROM profiles WHERE telegram_id = $1',
@@ -397,6 +404,63 @@ async function handleDebtorPortalLink(message: TelegramMessage, ownerId: string)
       `/mening_qarzim — Qarzlaringizni tekshirish`
     );
   }
+}
+
+/**
+ * Handle personal portal deep link from a copied "qarz link"
+ * Deep link format: t.me/bot?start=debtor_<access_token>
+ * The token already identifies the exact customer, so we bind this Telegram
+ * account to that customer and show their debts right away.
+ */
+async function handleDebtorTokenLink(message: TelegramMessage, token: string): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+  const firstName = message.from.first_name;
+  const lastName = message.from.last_name;
+  const fullName = [firstName, lastName].filter(Boolean).join(' ');
+
+  const access = await query(
+    `SELECT dat.customer_id, dat.owner_id,
+            c.name as customer_name,
+            p.full_name as owner_name, p.business_name
+     FROM debtor_access_tokens dat
+     JOIN customers c ON c.id = dat.customer_id
+     JOIN profiles p ON p.id = dat.owner_id
+     WHERE dat.token = $1 AND dat.is_active = true
+       AND (dat.expires_at IS NULL OR dat.expires_at > NOW())`,
+    [token]
+  );
+
+  if (access.rows.length === 0) {
+    await sendTelegramMessage(chatId, '❌ Bu havola noto\'g\'ri yoki muddati o\'tgan. Do\'kon egasidan yangi qarz linkini so\'rang.');
+    return;
+  }
+
+  const portal = access.rows[0];
+  const shopName = portal.business_name || portal.owner_name || "Do'kon";
+
+  await query(
+    `INSERT INTO debtor_telegram_links (telegram_id, telegram_name, owner_id, customer_id, chat_id)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (telegram_id, owner_id)
+     DO UPDATE SET customer_id = $4, chat_id = $5, telegram_name = $2`,
+    [telegramId, fullName, portal.owner_id, portal.customer_id, chatId]
+  );
+
+  await query(
+    `UPDATE debtor_access_tokens SET last_accessed_at = NOW() WHERE token = $1`,
+    [token]
+  );
+
+  const debts = await getCustomerDebts(portal.owner_id, portal.customer_id);
+
+  await sendTelegramMessage(
+    chatId,
+    `✅ <b>${shopName}</b> do'koniga bog'landingiz!\n\n` +
+    `Sizning ismingiz: <b>${portal.customer_name}</b>\n\n` +
+    debts +
+    `\n\n/mening_qarzim — Qarzlaringizni yangilash`
+  );
 }
 
 /**

@@ -15,12 +15,12 @@ export async function generateToken(req: Request, res: Response) {
     const customerId = req.params.customerId as string;
     const { phone } = req.body;
     const token = await debtorService.generateAccessToken(req.user!.userId, customerId, phone);
-    const frontendUrl = env.FRONTEND_URL || 'https://debter.app';
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debteraibot';
     success(res, {
       message: 'Qarzdor uchun kirish tokeni yaratildi',
       data: {
         token: token.token,
-        link: `${frontendUrl}/debtor/${token.token}`,
+        link: `https://t.me/${botUsername}?start=debtor_${token.token}`,
         expires_at: token.expires_at,
       },
     });
@@ -176,8 +176,8 @@ export async function sendPortalLink(req: Request, res: Response) {
     const { channel } = req.body;
 
     const token = await debtorService.generateAccessToken(ownerId, customerId);
-    const frontendUrl = env.FRONTEND_URL || 'https://debter.app';
-    const portalLink = `${frontendUrl}/debtor/${token.token}`;
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debteraibot';
+    const portalLink = `https://t.me/${botUsername}?start=debtor_${token.token}`;
 
     const customerData = await query(
       `SELECT c.name, c.phone, c.phone_encrypted,
