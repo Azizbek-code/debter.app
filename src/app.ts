@@ -26,6 +26,7 @@ import installmentsRoutes from './modules/installments/installments.routes';
 import reputationRoutes from './modules/reputation/reputation.routes';
 import galleryRoutes from './modules/gallery/gallery.routes';
 import obligationsRoutes from './modules/obligations/obligations.routes';
+import receiptsRoutes from './modules/receipts/receipts.routes';
 import { swaggerSpec, swaggerUi } from './config/swagger';
 import { setupTelegramBot } from './modules/telegram-bot/bot';
 
@@ -74,6 +75,7 @@ app.use('/api/installments', installmentsRoutes);
 app.use('/api/reputation', reputationRoutes);
 app.use('/api/gallery', galleryRoutes);
 app.use('/api/obligations', obligationsRoutes);
+app.use('/api/receipts', receiptsRoutes);
 
 // Telegram bot webhook (must be before 404 handler)
 setupTelegramBot(app);

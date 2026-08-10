@@ -112,6 +112,50 @@ export async function sendTelegramReminder(
 }
 
 /**
+ * Send a photo to a Telegram chat (multipart/form-data).
+ * Used to deliver the automatically generated digital receipt to a linked customer.
+ */
+export async function sendTelegramPhoto(
+  chatId: string,
+  photo: Buffer,
+  caption?: string,
+  options?: SendMessageOptions
+): Promise<any> {
+  if (!BOT_TOKEN) {
+    logger.warn('Telegram bot token not configured, skipping photo send');
+    return null;
+  }
+
+  try {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('photo', new Blob([photo], { type: 'image/png' }), 'receipt.png');
+    if (caption) form.append('caption', caption);
+    form.append('parse_mode', options?.parse_mode || 'HTML');
+
+    const response = await fetch(`${TELEGRAM_API}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+    });
+
+    const data: any = await response.json();
+
+    if (!data.ok) {
+      throw Object.assign(
+        new Error(`Telegram API error: ${data.description || 'Unknown error'}`),
+        { statusCode: response.status, telegramError: data }
+      );
+    }
+
+    logger.info(`Telegram photo sent to chat ${chatId}`);
+    return data.result;
+  } catch (error: any) {
+    logger.error(`Failed to send Telegram photo to ${chatId}: ${error.message}`);
+    throw error;
+  }
+}
+
+/**
  * Edit a previously sent message (used to update inline-keyboard cards in place)
  */
 export async function editTelegramMessage(

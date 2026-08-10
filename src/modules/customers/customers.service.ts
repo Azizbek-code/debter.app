@@ -40,6 +40,10 @@ export class CustomersService {
     const offset = (page - 1) * limit;
     let sql = `
       SELECT c.*,
+        (SELECT EXISTS(
+          SELECT 1 FROM debtor_telegram_links dtl
+          WHERE dtl.customer_id = c.id AND dtl.owner_id = $1
+        )) as is_linked,
         COALESCE(SUM(CASE WHEN t.type = 'debt' THEN t.amount ELSE 0 END), 0) as total_debt,
         COALESCE(SUM(CASE WHEN t.type = 'payment' THEN t.amount ELSE 0 END), 0) as total_paid
       FROM customers c
@@ -85,6 +89,10 @@ export class CustomersService {
   async getById(ownerId: string, customerId: string) {
     const result = await query(
       `SELECT c.*,
+        (SELECT EXISTS(
+          SELECT 1 FROM debtor_telegram_links dtl
+          WHERE dtl.customer_id = c.id AND dtl.owner_id = $2
+        )) as is_linked,
         COALESCE(SUM(CASE WHEN t.type = 'debt' THEN t.amount ELSE 0 END), 0) as total_debt,
         COALESCE(SUM(CASE WHEN t.type = 'payment' THEN t.amount ELSE 0 END), 0) as total_paid
        FROM customers c
