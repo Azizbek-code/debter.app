@@ -226,7 +226,8 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
       `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
       `Siz qarzdor sifatida ro'yxatdan o'tgansiz.\n\n` +
       `/mening_qarzim — Qarzlaringizni ko'rish\n` +
-      `/yordam — Yordam`
+      `/yordam — Yordam`,
+      { reply_markup: debtorKeyboard() }
     );
     return;
   }
@@ -391,8 +392,8 @@ async function handleDebtorPortalLink(message: TelegramMessage, ownerId: string)
       chatId,
       `✅ <b>${shop.business_name || shop.full_name}</b> do'koniga bog'landingiz!\n\n` +
       `Sizning ismingiz: <b>${matchedCustomer.rows[0].name}</b>\n\n` +
-      debts +
-      `\n\n/mening_qarzim — Qarzlaringizni yangilash`
+      debts,
+      { reply_markup: debtorKeyboard() }
     );
   } else {
     await sendTelegramMessage(
@@ -400,8 +401,8 @@ async function handleDebtorPortalLink(message: TelegramMessage, ownerId: string)
       `✅ <b>${shop.business_name || shop.full_name}</b> do'koniga bog'landingiz!\n\n` +
       `Ismingiz: <b>${fullName}</b>\n` +
       `Hozircha sizning nomingizda qarz topilmadi.\n\n` +
-      `Do'kon egasi sizni tizimga qo'shgandan keyin, qarzlaringizni shu yerda ko'rishingiz mumkin.\n\n` +
-      `/mening_qarzim — Qarzlaringizni tekshirish`
+      `Do'kon egasi sizni tizimga qo'shgandan keyin, qarzlaringizni shu yerda ko'rishingiz mumkin.`,
+      { reply_markup: debtorKeyboard() }
     );
   }
 }
@@ -458,9 +459,21 @@ async function handleDebtorTokenLink(message: TelegramMessage, token: string): P
     chatId,
     `✅ <b>${shopName}</b> do'koniga bog'landingiz!\n\n` +
     `Sizning ismingiz: <b>${portal.customer_name}</b>\n\n` +
-    debts +
-    `\n\n/mening_qarzim — Qarzlaringizni yangilash`
+    debts,
+    { reply_markup: debtorKeyboard() }
   );
+}
+
+/**
+ * Inline keyboard shown to linked debtors (multi-shop aware)
+ */
+function debtorKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: '📋 Mening Qarzlarim', callback_data: 'debtor_my_debts' }],
+      [{ text: '💳 To\'lov qilish', callback_data: 'debtor_pay' }],
+    ],
+  };
 }
 
 /**
@@ -511,12 +524,10 @@ async function getCustomerDebts(ownerId: string, customerId: string): Promise<st
 }
 
 /**
- * /mening_qarzim command — customer sees their own debts across all linked shops
+ * Aggregate a linked debtor's debts across ALL shops they are linked to.
+ * Returns the formatted text plus whether the user has any shop link.
  */
-async function handleMyDebtCommand(message: TelegramMessage): Promise<void> {
-  const chatId = message.chat.id.toString();
-  const telegramId = message.from.id.toString();
-
+async function getLinkedDebtsText(telegramId: string): Promise<{ text: string; hasLinks: boolean }> {
   // Find all shops this telegram user is linked to as debtor
   const links = await query(
     `SELECT dtl.owner_id, dtl.customer_id, p.full_name as shop_name, p.business_name
@@ -534,19 +545,17 @@ async function handleMyDebtCommand(message: TelegramMessage): Promise<void> {
     );
 
     if (unlinked.rows.length > 0) {
-      await sendTelegramMessage(
-        chatId,
-        '⏳ Siz do\'konga bog\'langansiz, lekin hali tizimda ismingiz topilmagan.\n\n' +
-        'Do\'kon egasi sizni mijoz sifatida qo\'shgandan keyin qarzlaringizni ko\'rishingiz mumkin.'
-      );
-    } else {
-      await sendTelegramMessage(
-        chatId,
-        '❌ Hech qanday do\'konga bog\'lanmagansiz.\n\n' +
-        'Do\'kon egasining QR kodini skanerlang — avtomatik bog\'lanasiz.'
-      );
+      return {
+        text: '⏳ Siz do\'konga bog\'langansiz, lekin hali tizimda ismingiz topilmagan.\n\n' +
+          'Do\'kon egasi sizni mijoz sifatida qo\'shgandan keyin qarzlaringizni ko\'rishingiz mumkin.',
+        hasLinks: false,
+      };
     }
-    return;
+    return {
+      text: '❌ Hech qanday do\'konga bog\'lanmagansiz.\n\n' +
+        'Do\'kon egasining QR kodini skanerlang yoki qarz havolasini bosing — avtomatik bog\'lanasiz.',
+      hasLinks: false,
+    };
   }
 
   let text = '📊 <b>Sizning qarzlaringiz:</b>\n\n';
@@ -558,7 +567,45 @@ async function handleMyDebtCommand(message: TelegramMessage): Promise<void> {
     text += '\n\n';
   }
 
-  await sendTelegramMessage(chatId, text);
+  return { text, hasLinks: true };
+}
+
+/**
+ * /mening_qarzim command — customer sees their own debts across all linked shops
+ */
+async function handleMyDebtCommand(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+
+  const { text } = await getLinkedDebtsText(telegramId);
+
+  await sendTelegramMessage(chatId, text, { reply_markup: debtorKeyboard() });
+}
+
+/**
+ * Inline button: "Mening Qarzlarim" — resend aggregated debts across all shops
+ */
+async function handleDebtorMyDebts(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const telegramId = callbackQuery.from.id.toString();
+  const { text } = await getLinkedDebtsText(telegramId);
+  await answerCallbackQuery(callbackQuery.id);
+  await sendTelegramMessage(chatId, text, { reply_markup: debtorKeyboard() });
+}
+
+/**
+ * Inline button: "To'lov qilish" — payment instructions
+ */
+async function handleDebtorPay(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  await answerCallbackQuery(callbackQuery.id, 'To\'lov yo\'riqnomasi');
+  await sendTelegramMessage(
+    chatId,
+    `💳 <b>To'lov qilish yo'riqnomasi</b>\n\n` +
+    `Qarzingizni quyidagi usullardan birida to'lang:\n\n` +
+    `1️⃣ Do'konga naqd pul yoki bank kartasi orqali to'lang\n` +
+    `2️⃣ To'lovdan so'ng do'kon egasi Debter tizimida tasdiqlaydi\n` +
+    `3️⃣ Holatni kuzatish uchun /mening_qarzim buyrug'ini yuboring\n\n` +
+    `Savollar bo'lsa, do'kon egasi bilan bevosita bog'laning.`
+  );
 }
 
 /**
@@ -1154,6 +1201,10 @@ async function handleCallbackQuery(callbackQuery: TelegramCallbackQuery): Promis
       await handleVoiceCancel(chatId, callbackQuery);
     } else if (data.startsWith('voice_choose:')) {
       await handleVoiceChoose(data.replace('voice_choose:', ''), chatId, callbackQuery);
+    } else if (data === 'debtor_my_debts') {
+      await handleDebtorMyDebts(chatId, callbackQuery);
+    } else if (data === 'debtor_pay') {
+      await handleDebtorPay(chatId, callbackQuery);
     }
   } catch (error: any) {
     logger.error(`Callback query error: ${error.message}`);

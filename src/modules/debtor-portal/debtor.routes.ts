@@ -4,10 +4,12 @@ import { validate } from '../../middleware/validate';
 import { generalLimiter } from '../../middleware/rateLimiter';
 import {
   generateTokenSchema,
+  inviteSchema,
   paymentRequestSchema,
   disputeSchema,
   reviewPaymentSchema,
   resolveDisputeSchema,
+  receiptParamsSchema,
 } from './debtor.schema';
 import * as controller from './debtor.controller';
 import { getReputationByToken } from '../reputation/reputation.controller';
@@ -42,6 +44,12 @@ router.post('/send-link/:customerId', controller.sendPortalLink);
 router.post('/tokens/:customerId', validate(generateTokenSchema, 'full'), controller.generateToken);
 router.get('/tokens/:customerId', controller.getTokens);
 router.delete('/tokens/:tokenId', controller.revokeToken);
+
+// Invite customer to the bot via a 7-day deep link
+router.post('/invite', validate(inviteSchema, 'full'), controller.createInvite);
+
+// Server-rendered HTML receipt (for sharing / html2canvas)
+router.get('/receipts/:customerId', validate(receiptParamsSchema, 'full'), controller.getReceiptHtml);
 
 // Payment requests review
 router.get('/payment-requests', controller.getPaymentRequests);

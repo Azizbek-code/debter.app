@@ -29,6 +29,37 @@ export async function generateToken(req: Request, res: Response) {
   }
 }
 
+export async function createInvite(req: Request, res: Response) {
+  try {
+    const { customer_id } = req.body;
+    // 7 kunlik, bir martalik "taklif" tokeni
+    const token = await debtorService.generateAccessToken(req.user!.userId, customer_id, undefined, 7);
+    const botUsername = env.TELEGRAM_BOT_USERNAME || 'debteraibot';
+    success(res, {
+      message: 'Taklif havolasi yaratildi (7 kun amal qiladi)',
+      data: {
+        token: token.token,
+        link: `https://t.me/${botUsername}?start=debtor_${token.token}`,
+        expires_at: token.expires_at,
+      },
+    });
+  } catch (err: any) {
+    error(res, err.message, 500);
+  }
+}
+
+export async function getReceiptHtml(req: Request, res: Response) {
+  try {
+    const customerId = req.params.customerId as string;
+    const html = await debtorService.renderReceiptHtml(req.user!.userId, customerId);
+    if (!html) return notFound(res, 'Mijoz topilmadi yoki sizga tegishli emas');
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err: any) {
+    error(res, err.message, 500);
+  }
+}
+
 export async function getTokens(req: Request, res: Response) {
   try {
     const customerId = req.params.customerId as string;

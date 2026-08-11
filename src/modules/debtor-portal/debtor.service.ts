@@ -7,7 +7,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 
 const notificationsService = new NotificationsService();
 
-export async function generateAccessToken(ownerId: string, customerId: string, phone?: string) {
+export async function generateAccessToken(ownerId: string, customerId: string, phone?: string, expiresInDays = 180) {
   const { rows: customerCheck } = await pool.query(
     `SELECT id FROM customers WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL`,
     [customerId, ownerId]
@@ -18,7 +18,7 @@ export async function generateAccessToken(ownerId: string, customerId: string, p
   // payload limit (64 chars) even with the "debtor_" prefix.
   const token = crypto.randomBytes(16).toString('hex');
   const expiresAt = new Date();
-  expiresAt.setMonth(expiresAt.getMonth() + 6);
+  expiresAt.setDate(expiresAt.getDate() + expiresInDays);
 
   await pool.query(
     `UPDATE debtor_access_tokens SET is_active = false
@@ -99,6 +99,125 @@ export async function getDebtorSummary(customerId: string, ownerId: string) {
     },
     transactions,
   };
+}
+
+const escapeHtml = (value: string | null | undefined): string =>
+  (value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+/**
+ * Render a beautiful "Nasiya Chek" (IOU receipt) as a standalone HTML page.
+ * White background, black text, minimal design with "Powered by Debter AI".
+ */
+export async function renderReceiptHtml(ownerId: string, customerId: string): Promise<string | null> {
+  const { rows: customerRows } = await pool.query(
+    `SELECT c.name, c.phone, c.phone_encrypted,
+            p.full_name as owner_name, p.business_name, p.phone as owner_phone
+     FROM customers c
+     JOIN profiles p ON p.id = c.owner_id
+     WHERE c.id = $1 AND c.owner_id = $2 AND c.deleted_at IS NULL`,
+    [customerId, ownerId]
+  );
+
+  if (customerRows.length === 0) return null;
+
+  const customer = customerRows[0];
+  const customerPhone = customer.phone_encrypted && isEncrypted(customer.phone_encrypted)
+    ? decrypt(customer.phone_encrypted, ownerId)
+    : customer.phone;
+
+  const { rows: txRows } = await pool.query(
+    `SELECT amount, type, description, created_at
+     FROM transactions
+     WHERE customer_id = $1 AND owner_id = $2
+     ORDER BY created_at DESC LIMIT 20`,
+    [customerId, ownerId]
+  );
+
+  let totalDebt = 0;
+  let totalPaid = 0;
+  for (const tx of txRows) {
+    if (tx.type === 'debt') totalDebt += parseFloat(tx.amount);
+    else totalPaid += parseFloat(tx.amount);
+  }
+  const outstanding = totalDebt - totalPaid;
+
+  const fmt = (n: number) => new Intl.NumberFormat('uz-UZ').format(n);
+  const shopName = customer.business_name || customer.owner_name || 'Do\'kon';
+  const date = new Intl.DateTimeFormat('uz-UZ', {
+    day: '2-digit', month: 'long', year: 'numeric',
+  }).format(new Date());
+
+  const itemsHtml = txRows.length > 0
+    ? txRows.map((tx) => {
+        const icon = tx.type === 'debt' ? 'Qarz' : 'To\'lov';
+        const value = `${fmt(parseFloat(tx.amount))} so'm`;
+        const label = `${icon}: ${tx.description ? escapeHtml(tx.description) : (tx.type === 'debt' ? 'Nasiya' : 'To\'lov')}`;
+        return `<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:13px;line-height:1.5;margin-top:2px;">
+          <span style="color:#333333;padding-right:12px;">${label}</span>
+          <span style="font-weight:600;white-space:nowrap;">${value}</span>
+        </div>`;
+      }).join('')
+    : '<div style="font-size:12px;color:#888888;margin-top:6px;">Tranzaksiyalar topilmadi</div>';
+
+  const statusText = outstanding > 0
+    ? `<span style="color:#E74C3C;font-weight:700;">Holati: Nasiya</span>`
+    : `<span style="color:#27AE60;font-weight:700;">Holati: To'langan ✅</span>`;
+
+  return `<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nasiya cheki — ${escapeHtml(shopName)}</title>
+</head>
+<body style="margin:0;background:#ffffff;color:#111111;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+<div style="max-width:360px;margin:0 auto;padding:20px 18px 16px;box-sizing:border-box;">
+
+  <div style="text-align:center;">
+    <div style="font-size:18px;font-weight:800;letter-spacing:0.4px;line-height:1.25;">${escapeHtml(shopName)}</div>
+    <div style="font-size:11px;color:#555555;margin-top:4px;line-height:1.4;">
+      Ega: ${escapeHtml(customer.owner_name || '')}${customer.owner_phone ? ` • Tel: ${escapeHtml(customer.owner_phone)}` : ''}
+    </div>
+    <div style="font-size:11px;color:#666666;margin-top:3px;">${escapeHtml(date)}</div>
+  </div>
+
+  <div style="border-top:1px dashed #bbbbbb;margin:12px 0;"></div>
+
+  <div style="font-size:11px;color:#888888;letter-spacing:1px;text-transform:uppercase;">Mijoz</div>
+  <div style="font-size:15px;font-weight:700;margin-top:3px;">${escapeHtml(customer.name)}</div>
+  ${customerPhone ? `<div style="font-size:11px;color:#666666;margin-top:2px;">Tel: ${escapeHtml(customerPhone)}</div>` : ''}
+
+  <div style="margin-top:12px;">${itemsHtml}</div>
+
+  <div style="margin-top:14px;background:#f2f7f3;border:1px solid #dcebe0;padding:10px 12px;">
+    <div style="font-size:11px;color:#555555;letter-spacing:1px;text-transform:uppercase;">Jami summa</div>
+    <div style="font-size:24px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums;">
+      ${fmt(Math.max(outstanding, 0))} <span style="font-size:14px;font-weight:700;color:#27AE60;">SO'M</span>
+    </div>
+  </div>
+
+  <div style="margin-top:10px;font-size:13px;font-weight:600;">${statusText}</div>
+
+  <div style="border-top:1px dashed #bbbbbb;margin:14px 0 12px;"></div>
+
+  <div style="font-size:10.5px;color:#555555;line-height:1.5;text-align:justify;">
+    Ushbu raqamli hujjat Debter AI tizimi orqali avtomatik shakllantirildi va to'liq yuridik kuchga ega.
+  </div>
+
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
+    <div style="font-size:12px;font-weight:700;">
+      Powered by <span style="color:#E74C3C;">Debter AI</span>
+      <div style="font-size:10px;color:#888888;font-weight:400;margin-top:1px;">debter.uz</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>`;
 }
 
 export async function submitPaymentRequest(

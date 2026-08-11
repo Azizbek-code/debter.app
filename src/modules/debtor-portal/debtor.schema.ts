@@ -9,6 +9,18 @@ export const generateTokenSchema = z.object({
   }),
 });
 
+export const inviteSchema = z.object({
+  body: z.object({
+    customer_id: z.string().uuid(),
+  }),
+});
+
+export const receiptParamsSchema = z.object({
+  params: z.object({
+    customerId: z.string().uuid(),
+  }),
+});
+
 export const paymentRequestSchema = z.object({
   body: z.object({
     amount: z.number().positive(),
