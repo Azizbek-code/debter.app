@@ -12,6 +12,7 @@ import { DashboardService } from '../dashboard/dashboard.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { sendDebtorReminderNow } from '../scheduler/dailyReminder.service';
 import { formatMoney as formatMoneyUtil } from '../../utils/money';
+import { convertCurrency, SUPPORTED_CURRENCIES } from '../currency/currency.service';
 import {
   sendTelegramMessage,
   sendTelegramReminder,
@@ -164,6 +165,9 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
         break;
       case '/eslatma_off':
         await handleReminderToggleCommand(message, false);
+        break;
+      case '/konvert':
+        await handleConvertCommand(message);
         break;
       default:
         await sendTelegramMessage(chatId, 'Noma\'lum buyruq. /yordam buyrug\'ini yuboring.');
@@ -1015,6 +1019,7 @@ async function handleHelpCommand(message: TelegramMessage): Promise<void> {
     `/mijozlar — Eng ko'p qarzdorlar (Top 5)\n` +
     `/mening_qarzim — Sizning qarzlaringiz (mijoz sifatida)\n` +
     `/hisobim — Hisob ma'lumotlari\n` +
+    `/konvert — Valyuta konvertori (masalan: /konvert 50000 UZS KGS)\n` +
     `/yordam — Ushbu yordam xabari\n\n` +
     `<b>AI yordamchi:</b>\n` +
     `Menga oddiy matnda savol yozing:\n` +
@@ -1025,6 +1030,62 @@ async function handleHelpCommand(message: TelegramMessage): Promise<void> {
     `Ovozli xabar yuboring — men uni tanib, qayta ishlayman.\n\n` +
     `📱 To'liq imkoniyatlar: debter.app`
   );
+}
+
+/**
+ * /konvert <summa> <dan> <ga> — real-time currency conversion.
+ * Examples: /konvert 50000 UZS KGS, /konvert 100 KGS USD
+ */
+async function handleConvertCommand(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const args = (message.text || '').split(/\s+/).slice(1);
+
+  const [amountRaw, fromRaw, toRaw] = args;
+
+  if (!amountRaw || !fromRaw || !toRaw) {
+    await sendTelegramMessage(
+      chatId,
+      `💱 <b>Valyuta konvertori</b>\n\n` +
+      `Ishlatish: <code>/konvert 50000 UZS KGS</code>\n` +
+      `Mavjud valyutalar: ${SUPPORTED_CURRENCIES.join(', ')}\n\n` +
+      `Namuna:\n` +
+      `<code>/konvert 50000 UZS KGS</code>\n` +
+      `<code>/konvert 1000 KGS USD</code>\n` +
+      `<code>/konvert 100 USD UZS</code>`
+    );
+    return;
+  }
+
+  const amount = parseFloat(amountRaw);
+  const from = fromRaw.toUpperCase();
+  const to = toRaw.toUpperCase();
+
+  if (!Number.isFinite(amount) || amount < 0) {
+    await sendTelegramMessage(chatId, 'Summa noto\'g\'ri. Masalan: <code>/konvert 50000 UZS KGS</code>');
+    return;
+  }
+  if (!SUPPORTED_CURRENCIES.includes(from as any) || !SUPPORTED_CURRENCIES.includes(to as any)) {
+    await sendTelegramMessage(
+      chatId,
+      `Qo'llab-quvvatlanadigan valyutalar: ${SUPPORTED_CURRENCIES.join(', ')}. Masalan: <code>/konvert 50000 UZS KGS</code>`
+    );
+    return;
+  }
+
+  try {
+    const res = await convertCurrency(amount, from, to);
+    const sourceLabel = res.source === 'live' ? '📈 Jonli kurs' : '📉 Taxminiy kurs';
+    await sendTelegramMessage(
+      chatId,
+      `💱 <b>${formatAmount(amount, from)}</b> =\n\n` +
+      `💰 <b>${formatMoneyUtil(res.result, to)}</b>\n\n` +
+      `1 ${from} = ${res.rate.toLocaleString('en-US', { maximumFractionDigits: 6 })} ${to}\n` +
+      `${sourceLabel} · ${res.updatedAt ? `Yangilangan: ${res.updatedAt.split('T')[0]}` : ''}`
+    );
+  } catch (error: any) {
+    logger.error(`Currency conversion error: ${error.message}`);
+    await sendTelegramMessage(chatId, 'Konvertatsiya amalga oshmadi. Qaytadan urinib ko\'ring.');
+  }
 }
 
 /**

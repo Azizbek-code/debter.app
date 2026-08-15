@@ -149,8 +149,10 @@ export class AIService {
   async processVoiceCommand(ownerId: string, audioFilePath: string) {
     try {
       // Send the audio directly to the Gemini model — transcription and
-      // transaction extraction happen in a single JSON round-trip.
-      const parsed = await extractVoiceTransaction(audioFilePath);
+      // transaction extraction happen in a single JSON round-trip. The user's
+      // currency is passed along so "50 som" is read as 50 KGS, not 50,000 UZS.
+      const currency = await this.getUserCurrency(ownerId);
+      const parsed = await extractVoiceTransaction(audioFilePath, currency);
 
       await this.logUsage(ownerId, 'voice_command');
 
@@ -164,6 +166,11 @@ export class AIService {
     } finally {
       fs.unlink(audioFilePath, () => {});
     }
+  }
+
+  private async getUserCurrency(ownerId: string): Promise<string> {
+    const res = await query('SELECT currency FROM profiles WHERE id = $1', [ownerId]);
+    return res.rows[0]?.currency || 'UZS';
   }
 
   /**

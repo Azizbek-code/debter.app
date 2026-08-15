@@ -90,12 +90,26 @@ export interface VoiceTransaction {
   matn: string | null;
 }
 
-const VOICE_SYSTEM_PROMPT = `Siz Debter AI yordamchisiz. Audiodan yoki rasm (OCR)dan mijoz ismi, qarz/to'lov summasi va turini aniqlaysiz. Lahjalarni (masalan: 'illi min' = 50000, 'kar ziyos' = qarz) to'g'ri o'zbekchaga ta'vil qiling va quyidagi JSON formatda qaytaring:
+function currencyLabel(currency: string): string {
+  if (currency === 'KGS') return "Qirg'iz somi (KGS)";
+  if (currency === 'USD') return 'dollar (USD)';
+  return "O'zbek so'mi (UZS)";
+}
+
+const VOICE_SYSTEM_PROMPT = (currency: string = 'UZS') =>
+  `Siz Debter AI yordamchisiz. Audiodan yoki rasm (OCR)dan mijoz ismi, qarz/to'lov summasi va turini aniqlaysiz. Lahjalarni (masalan: 'illi min' = 50000, 'kar ziyos' = qarz) to'g'ri o'zbekchaga ta'vil qiling va quyidagi JSON formatda qaytaring:
 {
   "mijoz": string | null,
   "summa": number | null,
   "turi": "qarz" | "to'lov"
 }
+
+Foydalanuvchi valyutasi: ${currencyLabel(currency)}.
+
+MUHIM — "summa" maydoni:
+- Summani AYNAN aytilganidek raqam sifatida yozing. Hech qachon o'zingiz ko'paytirmang, konvertatsiya qilmang va "ming" yoki nol qo'shmang.
+- Misollar: "50 som" → 50, "50 ming" → 50000, "3 ming so'm" → 3000, "bir yuz" → 100, "yuz ming" → 100000, "250000" → 250000.
+- "som" yoki "so'm" birlik sifatida 1 ga teng. Faqat "ming" aytilgan bo'lsa 1000 ga ko'paytiriladi.
 
 Qo'shimcha talab: audioni "matn" maydonida AYNAN eshitilganicha, harfma-harf (fonetik tarzda) transkripsiya qiling. O'zingizdan mantiqan to'g'rilamang, grammatik xatolarni tuzatmang, so'zlarni almashtirmang va harflarni tushirib qoldirmang. Dialekt va so'zlashuv iboralari qanday talaffuz qilingan bo'lsa, xuddi shunday harfma-harf yozilsin.`;
 
@@ -117,7 +131,7 @@ const VOICE_SCHEMA = {
  * The output shape is enforced via `responseSchema`, so the model returns a
  * structurally valid JSON object every time.
  */
-export async function extractVoiceTransaction(filePath: string): Promise<VoiceTransaction> {
+export async function extractVoiceTransaction(filePath: string, currency: string = 'UZS'): Promise<VoiceTransaction> {
   const data = fs.readFileSync(filePath).toString('base64');
 
   const response = await withTimeout(
@@ -133,7 +147,7 @@ export async function extractVoiceTransaction(filePath: string): Promise<VoiceTr
         },
       ],
       config: {
-        systemInstruction: VOICE_SYSTEM_PROMPT,
+        systemInstruction: VOICE_SYSTEM_PROMPT(currency),
         responseMimeType: 'application/json',
         responseSchema: VOICE_SCHEMA,
         temperature: 0,

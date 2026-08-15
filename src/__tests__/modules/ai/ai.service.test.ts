@@ -45,6 +45,15 @@ describe('AIService', () => {
         matn: 'Alisher 50000 qarz',
       });
 
+      // Mock currency lookup (profile default UZS)
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ currency: 'UZS' }],
+        command: '',
+        rowCount: 1,
+        oid: 0,
+        fields: [],
+      } as any);
+
       // Mock logUsage
       mockQuery.mockResolvedValueOnce({ rows: [], command: '', rowCount: 0, oid: 0, fields: [] } as any);
 
@@ -63,7 +72,7 @@ describe('AIService', () => {
       expect(result.extracted.customer_name).toBe('Alisher');
       expect(result.extracted.amount).toBe(50000);
       expect(result.extracted.type).toBe('debt');
-      expect(mockExtractVoiceTransaction).toHaveBeenCalledWith('/tmp/audio.mp3');
+      expect(mockExtractVoiceTransaction).toHaveBeenCalledWith('/tmp/audio.mp3', 'UZS');
     });
   });
 
