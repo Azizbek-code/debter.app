@@ -1,6 +1,8 @@
 import { query } from '../../config/database';
+import { env } from '../../config/env';
 import { sendTelegramReminder, sendTelegramMessage } from '../telegram-bot/bot.service';
 import { sendSMS } from '../../utils/sms';
+import { sendWhatsAppTemplate } from '../../utils/whatsapp';
 import { logger } from '../../utils/logger';
 
 export class RemindersService {
@@ -154,6 +156,22 @@ export class RemindersService {
         const smsResult = await sendSMS(phone, reminder.message);
         if (!smsResult.success) {
           throw Object.assign(new Error('SMS yuborishda xatolik'), { statusCode: 502 });
+        }
+        sent = true;
+        break;
+      }
+      case 'whatsapp': {
+        const phone = reminder.customer_phone;
+        if (!phone) {
+          throw Object.assign(new Error('Mijozning telefon raqami yo\'q'), { statusCode: 400 });
+        }
+        const templateName = env.WHATSAPP_TEMPLATE_REMINDER;
+        if (!templateName) {
+          throw Object.assign(new Error('WhatsApp template sozlanmagan (WHATSAPP_TEMPLATE_REMINDER)'), { statusCode: 400 });
+        }
+        const waResult = await sendWhatsAppTemplate(phone, templateName, [reminder.customer_name, reminder.message]);
+        if (!waResult.success) {
+          throw Object.assign(new Error(`WhatsApp yuborishda xatolik: ${waResult.error}`), { statusCode: 502 });
         }
         sent = true;
         break;

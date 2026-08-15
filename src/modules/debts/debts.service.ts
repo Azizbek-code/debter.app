@@ -1,6 +1,6 @@
 import { query, transaction } from '../../config/database';
 import { encrypt, decrypt, encryptTransaction, isEncrypted } from '../../utils/encryption';
-import { getOutstandingBalance, assertPaymentWithinBalance } from '../../utils/debtBalance';
+import { getOutstandingBalance, assertPaymentWithinBalance, fifoPaidDebtsCte, fifoPaidForDebt } from '../../utils/debtBalance';
 import { CustomersService } from '../customers/customers.service';
 import { checkLimit } from '../subscription/subscription.service';
 
@@ -54,23 +54,24 @@ export class DebtsService {
       params.push(customer_id);
     }
 
-    const paidSubquery = `(SELECT COALESCE(SUM(p.amount), 0) FROM transactions p
-       WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id AND p.type = 'payment'
-       AND p.created_at >= t.created_at)`;
+    const fifoPaid = fifoPaidForDebt('d', 'cp');
 
     let sql = `
+      ${fifoPaidDebtsCte()}
       SELECT sub.* FROM (
         SELECT t.id, t.customer_id, t.amount, t.amount_encrypted, t.type, t.description, t.description_encrypted, t.source, t.due_date, t.created_at,
           c.name as customer_name, c.phone as customer_phone, c.name_encrypted, c.phone_encrypted,
-          ${paidSubquery} as paid_amount,
+          ${fifoPaid} as paid_amount,
           CASE
-            WHEN ${paidSubquery} >= t.amount THEN 'paid'
+            WHEN ${fifoPaid} >= t.amount THEN 'paid'
             WHEN t.due_date IS NOT NULL AND t.due_date < CURRENT_DATE THEN 'overdue'
             WHEN t.due_date IS NOT NULL AND t.due_date <= (CURRENT_DATE + 3) THEN 'upcoming'
             ELSE 'active'
           END as debt_status
         FROM transactions t
         JOIN customers c ON c.id = t.customer_id
+        JOIN _debt d ON d.id = t.id
+        LEFT JOIN _cust_paid cp ON cp.customer_id = t.customer_id
         ${innerWhere}
       ) sub
     `;
@@ -264,16 +265,17 @@ export class DebtsService {
       throw Object.assign(new Error('Qarz topilmadi'), { statusCode: 404 });
     }
 
-    // A payment on a specific debt can never exceed what is still owed on it.
+    // A payment on a specific debt can never exceed what is still owed on it
+    // (computed with FIFO allocation so payments credit the oldest debt first).
     const remainingRes = await query(
-      `SELECT t.amount - COALESCE((
-         SELECT SUM(p.amount) FROM transactions p
-         WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id
-           AND p.type = 'payment' AND p.created_at >= t.created_at), 0) as remaining
-       FROM transactions t WHERE t.id = $1 AND t.owner_id = $2`,
+      `${fifoPaidDebtsCte('$2')}
+       SELECT d.amount - ${fifoPaidForDebt()} as remaining
+       FROM _debt d
+       LEFT JOIN _cust_paid cp ON cp.customer_id = d.customer_id
+       WHERE d.id = $1 AND d.owner_id = $2`,
       [debtId, ownerId]
     );
-    const remaining = parseInt(remainingRes.rows[0]?.remaining || 0, 10);
+    const remaining = parseFloat(remainingRes.rows[0]?.remaining || 0);
     assertPaymentWithinBalance(data.amount, remaining);
 
     const encEnabled = await this.isEncryptionEnabled(ownerId);

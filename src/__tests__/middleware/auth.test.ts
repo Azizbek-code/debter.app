@@ -11,11 +11,17 @@ jest.mock('../../utils/apiResponse', () => ({
   }),
 }));
 
+jest.mock('../../config/database', () => ({
+  query: jest.fn(),
+}));
+
 import { verifyAccessToken } from '../../utils/jwt';
 import { unauthorized } from '../../utils/apiResponse';
+import { query } from '../../config/database';
 
 const mockVerifyAccessToken = verifyAccessToken as jest.MockedFunction<typeof verifyAccessToken>;
 const mockUnauthorized = unauthorized as jest.MockedFunction<typeof unauthorized>;
+const mockQuery = query as jest.Mock;
 
 describe('authenticate middleware', () => {
   let req: Partial<Request>;
@@ -78,15 +84,29 @@ describe('authenticate middleware', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it('sets req.user for valid token and calls next()', () => {
+  it('sets req.user for valid token and calls next()', async () => {
     const payload = { userId: 'user-123', role: 'shop_owner' };
     req.headers = { authorization: 'Bearer valid-token' };
     mockVerifyAccessToken.mockReturnValue(payload);
+    mockQuery.mockResolvedValue({ rows: [{ is_active: true }] });
 
-    authenticate(req as Request, res as Response, next);
+    await authenticate(req as Request, res as Response, next);
 
     expect(req.user).toEqual(payload);
     expect(next).toHaveBeenCalled();
     expect(mockUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('rejects a blocked user even with a valid token', async () => {
+    const payload = { userId: 'blocked-user', role: 'shop_owner' };
+    req.headers = { authorization: 'Bearer valid-token' };
+    mockVerifyAccessToken.mockReturnValue(payload);
+    mockQuery.mockResolvedValue({ rows: [{ is_active: false }] });
+
+    await authenticate(req as Request, res as Response, next);
+
+    expect(req.user).toBeUndefined();
+    expect(next).not.toHaveBeenCalled();
+    expect(mockUnauthorized).toHaveBeenCalledWith(res, 'Hisob bloklangan yoki topilmadi');
   });
 });

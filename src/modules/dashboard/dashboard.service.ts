@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { fifoPaidDebtsCte, fifoPaidForDebt } from '../../utils/debtBalance';
 
 export class DashboardService {
   private async getTodayPaid(ownerId: string) {
@@ -14,15 +15,12 @@ export class DashboardService {
 
   private async getOverdueDebt(ownerId: string) {
     const result = await query(
-      `SELECT COALESCE(SUM(amount - paid), 0) as overdue_debt FROM (
-         SELECT t.amount,
-           (SELECT COALESCE(SUM(p.amount), 0) FROM transactions p
-            WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id
-              AND p.type = 'payment' AND p.created_at >= t.created_at) as paid
-         FROM transactions t
-         WHERE t.owner_id = $1 AND t.type = 'debt'
-           AND t.due_date IS NOT NULL AND t.due_date < CURRENT_DATE
-       ) sub WHERE paid < amount`,
+      `${fifoPaidDebtsCte()}
+       SELECT COALESCE(SUM(d.amount - ${fifoPaidForDebt()}), 0) as overdue_debt
+       FROM _debt d
+       LEFT JOIN _cust_paid cp ON cp.customer_id = d.customer_id
+       WHERE d.due_date IS NOT NULL AND d.due_date < CURRENT_DATE
+         AND ${fifoPaidForDebt()} < d.amount`,
       [ownerId]
     );
     return parseFloat(result.rows[0].overdue_debt);
@@ -45,8 +43,8 @@ export class DashboardService {
         [ownerId, period]
       );
 
-      const monthTotal = parseInt(total.rows[0].total, 10);
-      const monthPaid = parseInt(paid.rows[0].paid, 10);
+      const monthTotal = parseFloat(total.rows[0].total);
+      const monthPaid = parseFloat(paid.rows[0].paid);
       return {
         obligation_month_total: monthTotal,
         obligation_month_paid: monthPaid,

@@ -27,6 +27,7 @@ const envSchema = z.object({
   TELEGRAM_WEBHOOK_URL: z.string().optional(),
   TELEGRAM_BOT_USERNAME: z.string().optional(),
   TELEGRAM_WEBAPP_URL: z.string().optional(),
+  ADMIN_TELEGRAM_ID: z.string().optional(),
 
   RATE_LIMIT_WINDOW_MS: z.string().default('60000'),
   RATE_LIMIT_MAX: z.string().default('100'),
@@ -45,6 +46,15 @@ const envSchema = z.object({
   ESKIZ_EMAIL: z.string().optional(),
   ESKIZ_PASSWORD: z.string().optional(),
   ESKIZ_SENDER_ID: z.string().optional(),
+
+  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_API_VERSION: z.string().default('v21.0'),
+  WHATSAPP_TEMPLATE_DEBT: z.string().optional(),
+  WHATSAPP_TEMPLATE_PAYMENT: z.string().optional(),
+  WHATSAPP_TEMPLATE_INVITE: z.string().optional(),
+  WHATSAPP_TEMPLATE_REMINDER: z.string().optional(),
+  WHATSAPP_TEMPLATE_LANGUAGE: z.string().default('uz'),
 
   ENCRYPTION_MASTER_KEY: z.string().min(64, 'ENCRYPTION_MASTER_KEY must be 64-char hex (256-bit)'),
 

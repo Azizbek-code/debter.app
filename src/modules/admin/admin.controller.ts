@@ -62,6 +62,11 @@ export class AdminController {
 
   async updateUserRole(req: Request, res: Response, next: NextFunction) {
     try {
+      const isSelf = req.params.id === req.user!.userId;
+      if (isSelf && req.body.role !== 'admin') {
+        api.forbidden(res, 'O\'z rolingizni o\'zgartira olmaysiz');
+        return;
+      }
       const user = await adminService.updateUserRole(req.params.id as string, req.body.role);
       api.success(res, { message: 'Foydalanuvchi roli yangilandi', data: user });
     } catch (error) {
@@ -71,6 +76,10 @@ export class AdminController {
 
   async blockUser(req: Request, res: Response, next: NextFunction) {
     try {
+      if (req.params.id === req.user!.userId) {
+        api.forbidden(res, 'O\'zingizni bloklay olmaysiz');
+        return;
+      }
       const user = await adminService.blockUser(req.params.id as string);
       api.success(res, { message: 'Foydalanuvchi bloklandi', data: user });
     } catch (error) {

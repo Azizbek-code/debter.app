@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { fifoPaidDebtsCte, fifoPaidForDebt } from '../../utils/debtBalance';
 import { logger } from '../../utils/logger';
 
 const MIN_SHOPS_FOR_REPUTATION = 2;
@@ -151,18 +152,17 @@ export class ReputationService {
 
     for (const link of links.rows) {
       const debts = await query(
-        `SELECT t.id, t.amount, t.due_date, t.created_at,
-          (SELECT COALESCE(SUM(p.amount), 0)
-           FROM transactions p
-           WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id
-             AND p.type = 'payment' AND p.created_at >= t.created_at) as paid_amount,
-          (SELECT MIN(p.created_at)
-           FROM transactions p
-           WHERE p.customer_id = t.customer_id AND p.owner_id = t.owner_id
-             AND p.type = 'payment' AND p.created_at >= t.created_at) as first_payment_date
-         FROM transactions t
-         WHERE t.customer_id = $1 AND t.owner_id = $2 AND t.type = 'debt'
-         ORDER BY t.created_at`,
+        `${fifoPaidDebtsCte('$2')}
+         SELECT d.id, d.amount, d.due_date, d.created_at,
+           ${fifoPaidForDebt()} as paid_amount,
+           (SELECT MIN(p.created_at)
+            FROM transactions p
+            WHERE p.customer_id = d.customer_id AND p.owner_id = d.owner_id
+              AND p.type = 'payment' AND p.created_at >= d.created_at) as first_payment_date
+         FROM _debt d
+         LEFT JOIN _cust_paid cp ON cp.customer_id = d.customer_id
+         WHERE d.customer_id = $1 AND d.owner_id = $2
+         ORDER BY d.created_at`,
         [link.customer_id, link.owner_id]
       );
 

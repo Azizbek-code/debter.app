@@ -10,6 +10,8 @@ import { chatCompletion } from '../ai/groq.client';
 import { AIService, detectReportIntent, formatFinancialSummary } from '../ai/ai.service';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { sendDebtorReminderNow } from '../scheduler/dailyReminder.service';
+import { formatMoney as formatMoneyUtil } from '../../utils/money';
 import {
   sendTelegramMessage,
   sendTelegramReminder,
@@ -56,6 +58,7 @@ interface PendingVoiceAction {
   transcription: string;
   amount?: number;
   type?: 'debt' | 'payment';
+  currency?: string;
   customerName?: string;
   matchedCustomerId?: string;
   matchedCustomerName?: string;
@@ -150,6 +153,18 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
       case '/hisobim':
         await handleMyAccountCommand(message);
         break;
+      case '/eslatma':
+        await handleReminderSettingsCommand(message);
+        break;
+      case '/eslatma_vaqti':
+        await handleReminderTimeCommand(message);
+        break;
+      case '/eslatma_on':
+        await handleReminderToggleCommand(message, true);
+        break;
+      case '/eslatma_off':
+        await handleReminderToggleCommand(message, false);
+        break;
       default:
         await sendTelegramMessage(chatId, 'Noma\'lum buyruq. /yordam buyrug\'ini yuboring.');
         break;
@@ -159,6 +174,301 @@ async function handleMessage(message: TelegramMessage): Promise<void> {
 
   // Handle regular text — forward to AI chat
   await handleTextMessage(message);
+}
+
+/**
+ * /eslatma — show morning reminder settings with inline controls
+ */
+async function handleReminderSettingsCommand(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+
+  const result = await query(
+    'SELECT full_name, reminder_enabled, reminder_time FROM profiles WHERE telegram_id = $1',
+    [telegramId]
+  );
+  if (result.rows.length === 0) {
+    await sendTelegramMessage(chatId, 'Avval Debter ilovasida ro\'yxatdan o\'ting. 📱');
+    return;
+  }
+
+  const user = result.rows[0];
+  const status = user.reminder_enabled ? 'yoqilgan ✅' : 'o\'chirilgan ❌';
+
+  await sendTelegramMessage(
+    chatId,
+    `⏰ <b>Ertalabki eslatma</b>\n\n` +
+    `Holat: ${status}\n` +
+    `Vaqt: <b>${user.reminder_time}</b> (dam olish kunlari: 09:30)\n\n` +
+    `Vaqtni tanlang yoki holatni o'zgartiring 👇`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '⏰ 08:00', callback_data: 'reminder_time:08:00' },
+            { text: '⏰ 09:00', callback_data: 'reminder_time:09:00' },
+            { text: '⏰ 10:00', callback_data: 'reminder_time:10:00' },
+          ],
+          [
+            { text: '✅ Yoqish', callback_data: 'reminder_enable:true' },
+            { text: '❌ O\'chirish', callback_data: 'reminder_enable:false' },
+          ],
+        ],
+      },
+    }
+  );
+}
+
+/**
+ * /eslatma_vaqti HH:MM — set reminder time via command text
+ */
+async function handleReminderTimeCommand(message: TelegramMessage): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+  const arg = (message.text || '').split(' ')[1] || '';
+
+  if (!['08:00', '09:00', '10:00'].includes(arg)) {
+    await sendTelegramMessage(
+      chatId,
+      'Vaqtni quyidagi ko\'rinishda yuboring: /eslatma_vaqti 09:00\nMavjud vaqtlar: 08:00, 09:00, 10:00'
+    );
+    return;
+  }
+
+  const result = await query(
+    `UPDATE profiles SET reminder_time = $1, reminder_enabled = true
+     WHERE telegram_id = $2 RETURNING reminder_time, reminder_enabled`,
+    [arg, telegramId]
+  );
+
+  if (result.rows.length === 0) {
+    await sendTelegramMessage(chatId, 'Avval Debter ilovasida ro\'yxatdan o\'ting. 📱');
+    return;
+  }
+
+  await sendTelegramMessage(
+    chatId,
+    `✅ Ertalabki eslatma soati <b>${arg}</b> qilib belgilandi (dam olish kunlari: 09:30).`
+  );
+}
+
+/**
+ * /eslatma_on | /eslatma_off — toggle morning reminders
+ */
+async function handleReminderToggleCommand(message: TelegramMessage, enabled: boolean): Promise<void> {
+  const chatId = message.chat.id.toString();
+  const telegramId = message.from.id.toString();
+
+  const result = await query(
+    `UPDATE profiles SET reminder_enabled = $1 WHERE telegram_id = $2 RETURNING reminder_enabled`,
+    [enabled, telegramId]
+  );
+
+  if (result.rows.length === 0) {
+    await sendTelegramMessage(chatId, 'Avval Debter ilovasida ro\'yxatdan o\'ting. 📱');
+    return;
+  }
+
+  await sendTelegramMessage(
+    chatId,
+    enabled
+      ? '✅ Ertalabki eslatmalar yoqildi. Vaqtni /eslatma bilan ko\'rishingiz mumkin.'
+      : '❌ Ertalabki eslatmalar o\'chirildi. Qayta yoqish uchun /eslatma_on yuboring.'
+  );
+}
+
+/**
+ * Inline time selection from /eslatma
+ */
+async function handleReminderTimeCallback(time: string, chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const telegramId = callbackQuery.from.id.toString();
+
+  if (!['08:00', '09:00', '10:00'].includes(time)) {
+    await answerCallbackQuery(callbackQuery.id, 'Noma\'lum vaqt');
+    return;
+  }
+
+  const result = await query(
+    `UPDATE profiles SET reminder_time = $1, reminder_enabled = true
+     WHERE telegram_id = $2 RETURNING reminder_time`,
+    [time, telegramId]
+  );
+
+  if (result.rows.length === 0) {
+    await answerCallbackQuery(callbackQuery.id, 'Hisob topilmadi');
+    return;
+  }
+
+  await answerCallbackQuery(callbackQuery.id, `Eslatma soati: ${time} ✅`);
+  const messageId = callbackQuery.message?.message_id;
+  if (messageId) {
+    await editTelegramMessage(
+      chatId,
+      messageId,
+      `⏰ <b>Ertalabki eslatma</b>\n\nHolat: yoqilgan ✅\nVaqt: <b>${time}</b> (dam olish kunlari: 09:30)`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '⏰ 08:00', callback_data: 'reminder_time:08:00' },
+              { text: '⏰ 09:00', callback_data: 'reminder_time:09:00' },
+              { text: '⏰ 10:00', callback_data: 'reminder_time:10:00' },
+            ],
+            [
+              { text: '✅ Yoqish', callback_data: 'reminder_enable:true' },
+              { text: '❌ O\'chirish', callback_data: 'reminder_enable:false' },
+            ],
+          ],
+        },
+      }
+    );
+  }
+}
+
+/**
+ * Inline toggle from /eslatma
+ */
+async function handleReminderEnableCallback(enabled: boolean, chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const telegramId = callbackQuery.from.id.toString();
+
+  const result = await query(
+    `UPDATE profiles SET reminder_enabled = $1 WHERE telegram_id = $2 RETURNING reminder_enabled, reminder_time`,
+    [enabled, telegramId]
+  );
+
+  if (result.rows.length === 0) {
+    await answerCallbackQuery(callbackQuery.id, 'Hisob topilmadi');
+    return;
+  }
+
+  const user = result.rows[0];
+  await answerCallbackQuery(callbackQuery.id, enabled ? 'Yoqildi ✅' : 'O\'chirildi ❌');
+  const messageId = callbackQuery.message?.message_id;
+  if (messageId) {
+    await editTelegramMessage(
+      chatId,
+      messageId,
+      `⏰ <b>Ertalabki eslatma</b>\n\n` +
+      `Holat: ${enabled ? 'yoqilgan ✅' : 'o\'chirilgan ❌'}\n` +
+      `Vaqt: <b>${user.reminder_time}</b> (dam olish kunlari: 09:30)`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '⏰ 08:00', callback_data: 'reminder_time:08:00' },
+              { text: '⏰ 09:00', callback_data: 'reminder_time:09:00' },
+              { text: '⏰ 10:00', callback_data: 'reminder_time:10:00' },
+            ],
+            [
+              { text: '✅ Yoqish', callback_data: 'reminder_enable:true' },
+              { text: '❌ O\'chirish', callback_data: 'reminder_enable:false' },
+            ],
+          ],
+        },
+      }
+    );
+  }
+}
+
+/**
+ * "Asosiy menyu" — reopen the app
+ */
+async function handleDailyMenu(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+  await answerCallbackQuery(callbackQuery.id);
+  await sendTelegramMessage(
+    chatId,
+    '🏠 <b>Asosiy menyu</b>\n\nQarz boshqaruvini ilovada davom ettiring:',
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: '📱 Debter ilovasini ochish', web_app: { url: webAppUrl } }]],
+      },
+    }
+  );
+}
+
+/**
+ * "Eslatma yuborish" — send the reminder to the debtor right now
+ */
+async function handleDailyRemind(debtId: string, chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const owner = await findUserByTelegramId(callbackQuery.from.id.toString());
+  if (!owner) {
+    await answerCallbackQuery(callbackQuery.id, 'Hisob topilmadi');
+    return;
+  }
+
+  try {
+    const result = await sendDebtorReminderNow(owner.id, debtId, false);
+    await answerCallbackQuery(callbackQuery.id, 'Eslatma yuborildi 📨');
+    await sendTelegramMessage(
+      chatId,
+      result.delivered_to_owner
+        ? `📨 ${result.customer_name} hali Telegram'ga ulanmagan. Eslatma sizga yuborildi — iltimos o'z kanalingiz orqali yetkazing.`
+        : `📨 <b>${result.customer_name}</b> ga qarz eslatmasi yuborildi.\n\nTo'lov qayd etilgach, bu yerda bildirish olasiz.`
+    );
+  } catch (error: any) {
+    await answerCallbackQuery(callbackQuery.id, 'Xatolik: ' + error.message);
+  }
+}
+
+/**
+ * "Qarz link yuborish" — send the debtor a link to view/pay the debt
+ */
+async function handleDailyLink(debtId: string, chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const owner = await findUserByTelegramId(callbackQuery.from.id.toString());
+  if (!owner) {
+    await answerCallbackQuery(callbackQuery.id, 'Hisob topilmadi');
+    return;
+  }
+
+  try {
+    const result = await sendDebtorReminderNow(owner.id, debtId, true);
+    await answerCallbackQuery(callbackQuery.id, 'Qarz linki yuborildi 🔗');
+    await sendTelegramMessage(
+      chatId,
+      result.delivered_to_owner
+        ? `🔗 ${result.customer_name} hali Telegram'ga ulanmagan. Qarz linki sizga yuborildi — mijozga bering yoki SMS orqali jo'nating.`
+        : `🔗 <b>${result.customer_name}</b> ga qarz linki yuborildi.\nQarzdor link orqali qarzini ko'rib, onlayn to'lashi mumkin.`
+    );
+  } catch (error: any) {
+    await answerCallbackQuery(callbackQuery.id, 'Xatolik: ' + error.message);
+  }
+}
+
+/**
+ * "Yangi qarz qo'shish" — open the app to add a debt
+ */
+async function handleDailyAdd(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+  await answerCallbackQuery(callbackQuery.id);
+  await sendTelegramMessage(
+    chatId,
+    '➕ <b>Yangi qarz qo\'shish</b>\n\nIlovada yangi qarzni qo\'shing:',
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: '📱 Yangi qarz qo\'shish', web_app: { url: webAppUrl } }]],
+      },
+    }
+  );
+}
+
+/**
+ * "To'liq hisobot" — open insights in the app
+ */
+async function handleDailyReport(chatId: string, callbackQuery: TelegramCallbackQuery): Promise<void> {
+  const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+  await answerCallbackQuery(callbackQuery.id);
+  await sendTelegramMessage(
+    chatId,
+    '📈 <b>To\'liq hisobot</b>\n\nBatafsil tahlil ilovada:',
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: '📊 Hisobotni ochish', web_app: { url: webAppUrl } }]],
+      },
+    }
+  );
 }
 
 /**
@@ -349,7 +659,7 @@ async function handleDebtorPortalLink(message: TelegramMessage, ownerId: string)
 
   // Verify shop owner exists
   const shopOwner = await query(
-    'SELECT id, full_name, business_name FROM profiles WHERE id = $1',
+    'SELECT id, full_name, business_name, currency FROM profiles WHERE id = $1',
     [ownerId]
   );
 
@@ -386,7 +696,7 @@ async function handleDebtorPortalLink(message: TelegramMessage, ownerId: string)
     );
 
     // Show their debts
-    const debts = await getCustomerDebts(ownerId, matchedCustomer.rows[0].id);
+    const debts = await getCustomerDebts(ownerId, matchedCustomer.rows[0].id, shop.currency);
 
     await sendTelegramMessage(
       chatId,
@@ -423,7 +733,7 @@ async function handleDebtorTokenLink(message: TelegramMessage, token: string): P
   const access = await query(
     `SELECT dat.customer_id, dat.owner_id,
             c.name as customer_name,
-            p.full_name as owner_name, p.business_name
+            p.full_name as owner_name, p.business_name, p.currency
      FROM debtor_access_tokens dat
      JOIN customers c ON c.id = dat.customer_id
      JOIN profiles p ON p.id = dat.owner_id
@@ -453,7 +763,7 @@ async function handleDebtorTokenLink(message: TelegramMessage, token: string): P
     [token]
   );
 
-  const debts = await getCustomerDebts(portal.owner_id, portal.customer_id);
+  const debts = await getCustomerDebts(portal.owner_id, portal.customer_id, portal.currency);
 
   await sendTelegramMessage(
     chatId,
@@ -479,7 +789,7 @@ function debtorKeyboard() {
 /**
  * Get formatted debt text for a customer
  */
-async function getCustomerDebts(ownerId: string, customerId: string): Promise<string> {
+async function getCustomerDebts(ownerId: string, customerId: string, currency: string = 'UZS'): Promise<string> {
   const result = await query(
     `SELECT
       COALESCE(SUM(CASE WHEN type = 'debt' THEN amount ELSE 0 END), 0) as total_debt,
@@ -505,16 +815,16 @@ async function getCustomerDebts(ownerId: string, customerId: string): Promise<st
   );
 
   let text = `💰 <b>Qarz holati:</b>\n`;
-  text += `Jami qarz: ${formatAmount(parseFloat(total_debt))}\n`;
-  text += `To'langan: ${formatAmount(parseFloat(total_paid))}\n`;
-  text += `<b>Qoldiq: ${formatAmount(outstanding)}</b>\n`;
+  text += `Jami qarz: ${formatAmount(parseFloat(total_debt), currency)}\n`;
+  text += `To'langan: ${formatAmount(parseFloat(total_paid), currency)}\n`;
+  text += `<b>Qoldiq: ${formatAmount(outstanding, currency)}</b>\n`;
 
   if (recentTx.rows.length > 0) {
     text += `\n📋 <b>So'nggi amallar:</b>\n`;
     for (const tx of recentTx.rows) {
       const icon = tx.type === 'debt' ? '🔴' : '🟢';
       const label = tx.type === 'debt' ? 'qarz' : 'to\'lov';
-      text += `${icon} ${formatAmount(parseFloat(tx.amount))} (${label})`;
+      text += `${icon} ${formatAmount(parseFloat(tx.amount), currency)} (${label})`;
       if (tx.description) text += ` — ${tx.description}`;
       text += '\n';
     }
@@ -530,7 +840,7 @@ async function getCustomerDebts(ownerId: string, customerId: string): Promise<st
 async function getLinkedDebtsText(telegramId: string): Promise<{ text: string; hasLinks: boolean }> {
   // Find all shops this telegram user is linked to as debtor
   const links = await query(
-    `SELECT dtl.owner_id, dtl.customer_id, p.full_name as shop_name, p.business_name
+    `SELECT dtl.owner_id, dtl.customer_id, p.full_name as shop_name, p.business_name, p.currency
      FROM debtor_telegram_links dtl
      JOIN profiles p ON p.id = dtl.owner_id
      WHERE dtl.telegram_id = $1 AND dtl.customer_id IS NOT NULL`,
@@ -563,7 +873,7 @@ async function getLinkedDebtsText(telegramId: string): Promise<{ text: string; h
   for (const link of links.rows) {
     const shopName = link.business_name || link.shop_name;
     text += `🏪 <b>${shopName}</b>\n`;
-    text += await getCustomerDebts(link.owner_id, link.customer_id);
+    text += await getCustomerDebts(link.owner_id, link.customer_id, link.currency);
     text += '\n\n';
   }
 
@@ -641,9 +951,9 @@ async function handleDebtCommand(message: TelegramMessage): Promise<void> {
   await sendTelegramMessage(
     chatId,
     `📊 <b>Qarz holati</b>\n\n` +
-    `💰 Jami qarz: <b>${formatAmount(parseFloat(total_debt))}</b>\n` +
-    `✅ To'langan: <b>${formatAmount(parseFloat(total_paid))}</b>\n` +
-    `📍 Qoldiq: <b>${formatAmount(outstanding)}</b>\n\n` +
+    `💰 Jami qarz: <b>${formatAmount(parseFloat(total_debt), user.currency)}</b>\n` +
+    `✅ To'langan: <b>${formatAmount(parseFloat(total_paid), user.currency)}</b>\n` +
+    `📍 Qoldiq: <b>${formatAmount(outstanding, user.currency)}</b>\n\n` +
     `👥 Mijozlar: ${customer_count}\n` +
     `🔔 Kutilayotgan eslatmalar: ${pendingReminders.rows[0].count}`
   );
@@ -683,7 +993,7 @@ async function handleCustomersCommand(message: TelegramMessage): Promise<void> {
 
   let text = '👥 <b>Eng ko\'p qarzdorlar (Top 5)</b>\n\n';
   topDebtors.rows.forEach((row: any, index: number) => {
-    text += `${index + 1}. <b>${row.name}</b> — ${formatAmount(parseFloat(row.balance))}\n`;
+    text += `${index + 1}. <b>${row.name}</b> — ${formatAmount(parseFloat(row.balance), user.currency)}\n`;
   });
 
   await sendTelegramMessage(chatId, text);
@@ -788,7 +1098,7 @@ async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
   const telegramId = message.from.id.toString();
 
   const user = await query(
-    `SELECT id, email, full_name, phone, role, business_name, language, created_at
+    `SELECT id, email, full_name, phone, role, business_name, language, currency, created_at
      FROM profiles WHERE telegram_id = $1`,
     [telegramId]
   );
@@ -829,9 +1139,9 @@ async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
     `<b>Til:</b> ${profile.language || 'uz'}\n\n` +
     `📊 <b>Statistika:</b>\n` +
     `👥 Mijozlar: ${s.customers_count}\n` +
-    `💰 Jami qarz: ${formatAmount(parseFloat(s.total_debt))}\n` +
-    `✅ To'langan: ${formatAmount(parseFloat(s.total_paid))}\n` +
-    `📍 Qoldiq: ${formatAmount(outstanding)}\n\n` +
+    `💰 Jami qarz: ${formatAmount(parseFloat(s.total_debt), profile.currency)}\n` +
+    `✅ To'langan: ${formatAmount(parseFloat(s.total_paid), profile.currency)}\n` +
+    `📍 Qoldiq: ${formatAmount(outstanding, profile.currency)}\n\n` +
     `🔗 <b>QR link (mijozlar uchun):</b>\n` +
     `<code>${qrLink}</code>\n\n` +
     `Bu linkni QR kodga aylantiring — mijozlaringiz skanerlaydi va bot orqali qarzlarini ko'radi.`
@@ -874,13 +1184,13 @@ async function handleTextMessage(message: TelegramMessage): Promise<void> {
     );
 
     const context = `Foydalanuvchi statistikasi:
-- Jami qarz: ${stats.total_debt} UZS
-- Jami to'langan: ${stats.total_paid} UZS
-- Qoldiq qarz: ${stats.outstanding} UZS
+- Jami qarz: ${formatAmount(stats.total_debt, user.currency)}
+- Jami to'langan: ${formatAmount(stats.total_paid, user.currency)}
+- Qoldiq qarz: ${formatAmount(stats.outstanding, user.currency)}
 - Mijozlar soni: ${stats.customer_count}
 
 So'nggi tranzaksiyalar:
-${recentTx.rows.map((t: any) => `- ${t.customer_name}: ${t.type === 'debt' ? 'qarz' : 'to\'lov'} ${t.amount} UZS`).join('\n')}`;
+${recentTx.rows.map((t: any) => `- ${t.customer_name}: ${t.type === 'debt' ? 'qarz' : 'to\'lov'} ${formatAmount(parseFloat(t.amount), user.currency)}`).join('\n')}`;
 
     const systemPrompt = `Sen "Debter AI" — Telegram bot orqali ishlaydigan qarz boshqaruv yordamchisisan.
 Foydalanuvchiga o'zbek tilida qisqa va foydali javob ber.
@@ -951,8 +1261,11 @@ async function handleVoiceMessage(message: TelegramMessage): Promise<void> {
       return;
     }
 
-    // If a transaction was recognized → show an editable confirm card
-    if (extracted.amount && (extracted.customer_name || extracted.matched_customer)) {
+    // If a transaction was recognized → show an editable confirm card.
+    // A card is shown whenever an amount was heard (type included), even if the
+    // customer name could not be resolved — otherwise the voice note silently
+    // falls into AI chat and the user never gets a "Tasdiqlash" button.
+    if (extracted.amount && (extracted.customer_name || extracted.matched_customer || extracted.type)) {
       const resolution = extracted.resolution;
       const isResolved = resolution === 'exact' || resolution === 'fuzzy';
 
@@ -961,6 +1274,7 @@ async function handleVoiceMessage(message: TelegramMessage): Promise<void> {
         transcription,
         amount: extracted.amount,
         type: extracted.type === 'payment' ? 'payment' : 'debt',
+        currency: user.currency,
         customerName: extracted.customer_name || undefined,
         matchedCustomerId: isResolved ? extracted.matched_customer?.id : undefined,
         matchedCustomerName: isResolved ? extracted.matched_customer?.name : undefined,
@@ -1034,10 +1348,13 @@ function buildVoiceConfirmText(pending: PendingVoiceAction): string {
     text += `👤 Mijoz: <b>${escapeHtml(pending.customerName)}</b>\n`;
   }
   if (pending.amount) {
-    text += `💰 Summa: <b>${formatAmount(pending.amount)}</b>\n`;
+    text += `💰 Summa: <b>${formatAmount(pending.amount, pending.currency)}</b>\n`;
   }
   if (pending.type) {
     text += `📊 Tur: <b>${pending.type === 'payment' ? "To'lov" : 'Qarz'}</b>\n`;
+  }
+  if (!pending.matchedCustomerName && !pending.customerName) {
+    text += `\n⚠️ Mijoz ismi aniqlanmadi. Ismni aytib qayta yuboring yoki bekor qiling.\n`;
   }
   text += '\nQuyidagilardan birini tanlang:';
   return text;
@@ -1205,6 +1522,20 @@ async function handleCallbackQuery(callbackQuery: TelegramCallbackQuery): Promis
       await handleDebtorMyDebts(chatId, callbackQuery);
     } else if (data === 'debtor_pay') {
       await handleDebtorPay(chatId, callbackQuery);
+    } else if (data.startsWith('reminder_time:')) {
+      await handleReminderTimeCallback(data.replace('reminder_time:', ''), chatId, callbackQuery);
+    } else if (data.startsWith('reminder_enable:')) {
+      await handleReminderEnableCallback(data.replace('reminder_enable:', '') === 'true', chatId, callbackQuery);
+    } else if (data === 'daily_menu') {
+      await handleDailyMenu(chatId, callbackQuery);
+    } else if (data.startsWith('daily_remind:')) {
+      await handleDailyRemind(data.replace('daily_remind:', ''), chatId, callbackQuery);
+    } else if (data.startsWith('daily_link:')) {
+      await handleDailyLink(data.replace('daily_link:', ''), chatId, callbackQuery);
+    } else if (data === 'daily_add') {
+      await handleDailyAdd(chatId, callbackQuery);
+    } else if (data === 'daily_report') {
+      await handleDailyReport(chatId, callbackQuery);
     }
   } catch (error: any) {
     logger.error(`Callback query error: ${error.message}`);
@@ -1286,9 +1617,9 @@ async function handleReminderLater(
 /**
  * Find user by Telegram ID
  */
-async function findUserByTelegramId(telegramId: string): Promise<{ id: string } | null> {
+async function findUserByTelegramId(telegramId: string): Promise<{ id: string; currency?: string } | null> {
   const result = await query(
-    'SELECT id FROM profiles WHERE telegram_id = $1',
+    'SELECT id, currency FROM profiles WHERE telegram_id = $1',
     [telegramId]
   );
 
@@ -1296,8 +1627,8 @@ async function findUserByTelegramId(telegramId: string): Promise<{ id: string } 
 }
 
 /**
- * Format amount for display
+ * Format amount for display using the account currency
  */
-function formatAmount(amount: number): string {
-  return new Intl.NumberFormat('uz-UZ').format(amount) + ' UZS';
+function formatAmount(amount: number, currency?: string): string {
+  return formatMoneyUtil(amount, currency || 'UZS');
 }

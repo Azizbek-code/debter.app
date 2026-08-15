@@ -6,7 +6,7 @@ import { query } from '../config/database';
 import { env } from '../config/env';
 import { hashPassword } from '../utils/hash';
 
-export function authenticate(req: Request, res: Response, next: NextFunction): void {
+export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
 
   if (!authHeader) {
@@ -17,7 +17,7 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
   // TMA initData auth
   if (authHeader.startsWith('tma ')) {
     const initData = authHeader.slice(4);
-    handleTMAAuth(req, res, next, initData);
+    await handleTMAAuth(req, res, next, initData);
     return;
   }
 
@@ -31,6 +31,13 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
 
   try {
     const payload = verifyAccessToken(token);
+
+    const profile = await query('SELECT is_active FROM profiles WHERE id = $1', [payload.userId]);
+    if (profile.rows.length === 0 || !profile.rows[0].is_active) {
+      unauthorized(res, 'Hisob bloklangan yoki topilmadi');
+      return;
+    }
+
     req.user = payload;
     next();
   } catch (error: any) {

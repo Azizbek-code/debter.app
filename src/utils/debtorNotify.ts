@@ -2,6 +2,7 @@ import { query } from '../config/database';
 import { env } from '../config/env';
 import { sendTelegramMessage } from '../modules/telegram-bot/bot.service';
 import { sendSMS } from './sms';
+import { sendWhatsAppTemplate } from './whatsapp';
 import { logger } from './logger';
 
 interface NotifyDebtorParams {
@@ -59,6 +60,23 @@ export async function notifyDebtorOnTransaction(params: NotifyDebtorParams): Pro
 
     // SMS orqali xabar (Telegram yo'q bo'lsa)
     if (customer.phone) {
+      const templateName = type === 'debt'
+        ? env.WHATSAPP_TEMPLATE_DEBT
+        : env.WHATSAPP_TEMPLATE_PAYMENT;
+
+      if (templateName) {
+        const waResult = await sendWhatsAppTemplate(
+          customer.phone,
+          templateName,
+          [shopName, formattedAmount, description || '']
+        ).catch((err: any) => {
+          logger.warn(`Failed to notify debtor via WhatsApp (${customer.phone}): ${err.message}`);
+          return { success: false, error: err.message };
+        });
+
+        if (waResult.success) return;
+      }
+
       const smsText = type === 'debt'
         ? `${shopName}: Sizga ${formattedAmount} qarz yozildi. ${description || ''}`
         : `${shopName}: ${formattedAmount} to'lov qayd etildi. Rahmat!`;
@@ -93,6 +111,13 @@ export async function notifyDebtorInvite(params: {
     const deepLink = `https://t.me/${botUsername}?start=shop_${ownerId}`;
 
     if (customerPhone) {
+      const waTemplate = env.WHATSAPP_TEMPLATE_INVITE;
+
+      if (waTemplate) {
+        const waResult = await sendWhatsAppTemplate(customerPhone, waTemplate, [shopName, deepLink]);
+        if (waResult.success) return { channel: 'whatsapp', success: true };
+      }
+
       const smsMessage = `${shopName} sizni Debter tizimiga taklif qilmoqda. ` +
         `Qarzlaringizni ko'rish uchun: ${deepLink}`;
 

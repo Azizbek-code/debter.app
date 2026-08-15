@@ -5,7 +5,8 @@ export class SettingsService {
   async getFullProfile(userId: string) {
     const result = await query(
       `SELECT id, email, full_name, phone, role, language, business_name,
-              logo_url, tax_number, telegram_id, currency, theme, created_at, updated_at
+              logo_url, tax_number, telegram_id, currency, theme, reminder_enabled,
+              reminder_time, created_at, updated_at
        FROM profiles WHERE id = $1`,
       [userId]
     );
@@ -25,12 +26,14 @@ export class SettingsService {
     language?: string;
     currency?: string;
     theme?: string;
+    reminder_enabled?: boolean;
+    reminder_time?: string;
   }) {
     const fields: string[] = [];
     const values: any[] = [];
     let paramCount = 1;
 
-    const allowedFields = ['full_name', 'phone', 'business_name', 'tax_number', 'language', 'currency', 'theme'];
+    const allowedFields = ['full_name', 'phone', 'business_name', 'tax_number', 'language', 'currency', 'theme', 'reminder_enabled', 'reminder_time'];
 
     for (const [key, value] of Object.entries(data)) {
       if (allowedFields.includes(key) && value !== undefined) {
@@ -47,7 +50,7 @@ export class SettingsService {
     values.push(userId);
     const result = await query(
       `UPDATE profiles SET ${fields.join(', ')} WHERE id = $${paramCount}
-       RETURNING id, email, full_name, phone, role, language, business_name, tax_number, currency, theme`,
+       RETURNING id, email, full_name, phone, role, language, business_name, tax_number, currency, theme, reminder_enabled, reminder_time`,
       values
     );
 

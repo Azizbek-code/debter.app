@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth';
+import { requireRoles } from '../../middleware/roleGuard';
 import { validate } from '../../middleware/validate';
 import { subscribeSchema, verifyPaymentSchema } from './subscription.schema';
 import * as controller from './subscription.controller';
@@ -11,6 +12,7 @@ router.get('/plans', controller.getPlans);
 
 // Authenticated routes
 router.use(authenticate);
+router.use(requireRoles('shop_owner', 'admin'));
 
 router.get('/me', controller.getMySubscription);
 router.get('/usage', controller.getUsage);

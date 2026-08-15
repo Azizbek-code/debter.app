@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AIController } from './ai.controller';
 import { authenticate } from '../../middleware/auth';
+import { requireRoles } from '../../middleware/roleGuard';
 import { validate } from '../../middleware/validate';
 import { upload } from '../../middleware/upload';
 import { aiLimiter, migrationLimiter } from '../../middleware/rateLimiter';
@@ -11,6 +12,7 @@ const router = Router();
 const controller = new AIController();
 
 router.use(authenticate);
+router.use(requireRoles('shop_owner', 'manager', 'admin'));
 
 router.post('/voice', aiLimiter, requireLimit('ai_calls_count'), upload.single('audio'), controller.processVoice);
 router.post('/voice-confirm', validate(voiceConfirmSchema), controller.confirmVoice);

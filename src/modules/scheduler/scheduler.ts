@@ -3,9 +3,17 @@ import { query } from '../../config/database';
 import { logger } from '../../utils/logger';
 import { sendTelegramReminder } from '../telegram-bot/bot.service';
 import { sendSMS } from '../../utils/sms';
+import { sendWhatsAppTemplate } from '../../utils/whatsapp';
+import { env } from '../../config/env';
 import { generateReminderPrompt, getRecommendedTone } from '../reminders/reminder-prompts';
 import { chatCompletion } from '../ai/groq.client';
 import { ReputationService } from '../reputation/reputation.service';
+import {
+  runMorningDigest,
+  runEveningResend,
+  runWeeklyReport,
+  runChurnCheck,
+} from './dailyReminder.service';
 
 /**
  * Start all scheduled jobs
@@ -42,7 +50,43 @@ export function startScheduler(): void {
     }
   });
 
-  logger.info('Cron scheduler started: reminder processing (every minute), auto-reminders (daily 9:00 AM), reputation recalc (daily 3:00 AM)');
+  // Job 4: Every minute — daily morning digest (self-timed by Tashkent clock)
+  cron.schedule('* * * * *', async () => {
+    try {
+      await runMorningDigest();
+    } catch (error: any) {
+      logger.error(`Morning digest job failed: ${error.message}`);
+    }
+  });
+
+  // Job 5: Every minute — evening re-reminder for unread morning digests
+  cron.schedule('* * * * *', async () => {
+    try {
+      await runEveningResend();
+    } catch (error: any) {
+      logger.error(`Evening resend job failed: ${error.message}`);
+    }
+  });
+
+  // Job 6: Every minute — weekly report (Sunday 20:00 Tashkent)
+  cron.schedule('* * * * *', async () => {
+    try {
+      await runWeeklyReport();
+    } catch (error: any) {
+      logger.error(`Weekly report job failed: ${error.message}`);
+    }
+  });
+
+  // Job 7: Every minute — churn-prevention check for inactive users
+  cron.schedule('* * * * *', async () => {
+    try {
+      await runChurnCheck();
+    } catch (error: any) {
+      logger.error(`Churn check job failed: ${error.message}`);
+    }
+  });
+
+  logger.info('Cron scheduler started: reminder processing, daily digest, evening resend, weekly report, churn check, auto-reminders, reputation recalc');
 }
 
 /**
@@ -91,8 +135,7 @@ async function processReminder(reminder: any): Promise<void> {
       break;
 
     case 'whatsapp':
-      logger.warn(`WhatsApp channel not yet integrated. Reminder ${reminder.id} for customer ${reminder.customer_name} skipped.`);
-      await markReminderFailed(reminder.id, 'WhatsApp channel not yet integrated');
+      await processWhatsAppReminder(reminder);
       break;
 
     default:
@@ -140,6 +183,34 @@ async function processSmsReminder(reminder: any): Promise<void> {
     logger.info(`SMS reminder ${reminder.id} sent to ${phone} for customer ${reminder.customer_name}`);
   } else {
     await markReminderFailed(reminder.id, 'SMS yuborishda xatolik');
+  }
+}
+
+/**
+ * Process a WhatsApp reminder via WhatsApp Cloud API
+ */
+async function processWhatsAppReminder(reminder: any): Promise<void> {
+  const phone = reminder.customer_phone;
+
+  if (!phone) {
+    logger.warn(`No phone number for reminder ${reminder.id} (customer: ${reminder.customer_name})`);
+    await markReminderFailed(reminder.id, 'Mijozning telefon raqami yo\'q');
+    return;
+  }
+
+  const templateName = env.WHATSAPP_TEMPLATE_REMINDER;
+  if (!templateName) {
+    await markReminderFailed(reminder.id, 'WhatsApp template sozlanmagan (WHATSAPP_TEMPLATE_REMINDER)');
+    return;
+  }
+
+  const result = await sendWhatsAppTemplate(phone, templateName, [reminder.customer_name, reminder.message]);
+
+  if (result.success) {
+    await markReminderSent(reminder.id);
+    logger.info(`WhatsApp reminder ${reminder.id} sent to ${phone} for customer ${reminder.customer_name}`);
+  } else {
+    await markReminderFailed(reminder.id, `WhatsApp yuborishda xatolik: ${result.error}`);
   }
 }
 

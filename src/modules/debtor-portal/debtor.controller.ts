@@ -3,6 +3,7 @@ import * as debtorService from './debtor.service';
 import { query } from '../../config/database';
 import { env } from '../../config/env';
 import { sendSMS } from '../../utils/sms';
+import { sendWhatsAppTemplate } from '../../utils/whatsapp';
 import { sendTelegramMessage } from '../telegram-bot/bot.service';
 import { success, error, notFound } from '../../utils/apiResponse';
 import { logger } from '../../utils/logger';
@@ -282,7 +283,26 @@ export async function sendPortalLink(req: Request, res: Response) {
       return success(res, { message: 'Link SMS orqali yuborildi', data: { link: portalLink, channel: 'sms' } });
     }
 
-    return error(res, 'Channel "telegram" yoki "sms" bo\'lishi kerak', 400);
+    if (channel === 'whatsapp') {
+      if (!customer.phone) {
+        return error(res, 'Mijozning telefon raqami yo\'q', 400);
+      }
+
+      const waTemplate = env.WHATSAPP_TEMPLATE_INVITE;
+      if (!waTemplate) {
+        return error(res, 'WhatsApp template sozlanmagan (WHATSAPP_TEMPLATE_INVITE)', 400);
+      }
+
+      const waResult = await sendWhatsAppTemplate(customer.phone, waTemplate, [shopName, portalLink]);
+
+      if (!waResult.success) {
+        return error(res, `WhatsApp yuborishda xatolik: ${waResult.error}`, 502);
+      }
+
+      return success(res, { message: 'Link WhatsApp orqali yuborildi', data: { link: portalLink, channel: 'whatsapp' } });
+    }
+
+    return error(res, 'Channel "telegram", "whatsapp" yoki "sms" bo\'lishi kerak', 400);
   } catch (err: any) {
     error(res, err.message, err.statusCode || 500);
   }

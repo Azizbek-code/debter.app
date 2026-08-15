@@ -117,6 +117,7 @@ export async function getUserLimits(userId: string) {
     customers_count: usage.customers_count,
     transactions_count: usage.transactions_count,
     ai_calls_count: usage.ai_calls_count,
+    bonus_transactions: usage.bonus_transactions || 0,
   };
 
   // Paid subscription wins over trial.
@@ -215,8 +216,27 @@ export async function checkLimit(userId: string, field: 'customers_count' | 'tra
   const max = limits.limits[limitMap[field]] as number;
   if (max === -1) return true; // unlimited
 
+  // Bonuses (retention gifts) extend the monthly transaction allowance.
+  const bonus = field === 'transactions_count'
+    ? (limits.usage.bonus_transactions as number) || 0
+    : 0;
+
   const current = limits.usage[field as keyof typeof limits.usage] as number;
-  return current < max;
+  return current < max + bonus;
+}
+
+export async function grantBonusTransactions(userId: string, amount: number) {
+  const periodStart = new Date();
+  periodStart.setDate(1);
+  periodStart.setHours(0, 0, 0, 0);
+  const dateStr = periodStart.toISOString().split('T')[0];
+
+  await pool.query(
+    `INSERT INTO usage_counters (user_id, period_start, bonus_transactions) VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, period_start)
+     DO UPDATE SET bonus_transactions = usage_counters.bonus_transactions + EXCLUDED.bonus_transactions`,
+    [userId, dateStr, amount]
+  );
 }
 
 export async function recordPayment(
