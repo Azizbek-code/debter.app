@@ -245,7 +245,7 @@ async function generateAutoReminders(): Promise<void> {
   const overdueDebts = await query(
     `SELECT t.id as debt_id, t.owner_id, t.customer_id, t.amount, t.due_date, t.created_at,
             c.name as customer_name, c.phone as customer_phone,
-            p.language as owner_language,
+            p.language as owner_language, p.currency as owner_currency,
             EXTRACT(DAY FROM NOW() - COALESCE(t.due_date, t.created_at))::int as days_overdue
      FROM transactions t
      JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
@@ -283,6 +283,7 @@ async function generateAutoReminders(): Promise<void> {
         tone,
         language,
         days_overdue: debt.days_overdue,
+        currency: debt.owner_currency || 'UZS',
       });
 
       // Create a pending reminder scheduled for now

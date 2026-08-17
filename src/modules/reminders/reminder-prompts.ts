@@ -35,7 +35,12 @@ export function generateReminderPrompt(params: ReminderPromptParams): string {
 }
 
 function formatAmount(amount: number, currency: string): string {
-  return new Intl.NumberFormat('uz-UZ').format(amount) + ' ' + currency;
+  if (currency === 'USD') {
+    return '$' + amount.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+  const unit = currency === 'KGS' ? 'som' : "so'm";
+  const n = Math.round(amount).toLocaleString('ru-RU').replace(/[\u00A0\u202F]/g, ' ');
+  return `${n} ${unit}`;
 }
 
 function generateUzbekPrompt(name: string, amount: string, tone: Tone, daysOverdue?: number): string {
@@ -133,12 +138,14 @@ export function generateEscalationNote(params: {
   amount: number;
   days_overdue: number;
   language: Language;
+  currency?: string;
 }): string {
-  const { customer_name, amount, days_overdue, language } = params;
+  const { customer_name, amount, days_overdue, language, currency = 'UZS' } = params;
+  const formattedAmount = formatAmount(amount, currency);
 
   if (language === 'uz') {
-    return `⚠️ ${customer_name} - ${new Intl.NumberFormat('uz-UZ').format(amount)} UZS qarz ${days_overdue} kundan oshdi. Avtomatik eslatma "jiddiy" darajaga o'tkazildi.`;
+    return `⚠️ ${customer_name} - ${formattedAmount} qarz ${days_overdue} kundan oshdi. Avtomatik eslatma "jiddiy" darajaga o'tkazildi.`;
   }
 
-  return `⚠️ ${customer_name} - задолженность ${new Intl.NumberFormat('ru-RU').format(amount)} UZS просрочена ${days_overdue} дней. Напоминание автоматически переведено на уровень "срочное".`;
+  return `⚠️ ${customer_name} - задолженность ${formattedAmount} просрочена ${days_overdue} дней. Напоминание автоматически переведено на уровень "срочное".`;
 }
