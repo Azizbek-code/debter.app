@@ -1,5 +1,6 @@
 import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
+import { escapeHtml } from '../../utils/html';
 
 const BOT_TOKEN = env.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
@@ -96,7 +97,7 @@ export async function sendTelegramReminder(
   try {
     const result = await telegramRequest('sendMessage', {
       chat_id: telegramId,
-      text: `📋 <b>Eslatma</b>\n\n${message}`,
+      text: `📋 <b>Eslatma</b>\n\n${escapeHtml(message)}`,
       parse_mode: 'HTML',
       ...(inlineKeyboard.length > 0 && {
         reply_markup: { inline_keyboard: inlineKeyboard },

@@ -7,6 +7,9 @@ import { sendTelegramMessage } from '../telegram-bot/bot.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { chatCompletion } from '../ai/groq.client';
 import { grantBonusTransactions } from '../subscription/subscription.service';
+import { escapeHtml } from '../../utils/html';
+
+export { escapeHtml };
 
 const TIMEZONE = 'Asia/Tashkent';
 const WEEKEND_TIME = '09:30';
@@ -96,12 +99,7 @@ const WEEKDAY_EMOJIS: Record<string, string> = {
   Sun: '☀️',
 };
 
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
+
 
 /**
  * Pure message builders — kept dependency-free for unit tests.
@@ -616,7 +614,7 @@ export async function sendDebtorReminderNow(
   const customerTelegramId = debt.customer_telegram_id || debt.customer_chat_id;
 
   let text =
-    `Assalomu alaykum, ${debt.customer_name}! ${debt.owner_name || 'Debter AI foydalanuvchisi'} sizga eslatma yubormoqda.\n` +
+    `Assalomu alaykum, ${escapeHtml(debt.customer_name)}! ${escapeHtml(debt.owner_name || 'Debter AI foydalanuvchisi')} sizga eslatma yubormoqda.\n` +
     `Qarzingiz: <b>${formatMoney(parseFloat(debt.amount), currency)}</b>. Iltimos, to'lovni amalga oshiring.`;
 
   if (withLink) {

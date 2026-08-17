@@ -4,6 +4,7 @@ import { sendTelegramMessage } from '../modules/telegram-bot/bot.service';
 import { sendSMS } from './sms';
 import { sendWhatsAppTemplate } from './whatsapp';
 import { logger } from './logger';
+import { escapeHtml } from './html';
 
 interface NotifyDebtorParams {
   ownerId: string;
@@ -36,13 +37,13 @@ export async function notifyDebtorOnTransaction(params: NotifyDebtorParams): Pro
 
     let message: string;
     if (type === 'debt') {
-      message = `📋 <b>${shopName}</b>\n\n` +
+      message = `📋 <b>${escapeHtml(shopName)}</b>\n\n` +
         `Sizga yangi qarz yozildi:\n` +
         `💰 Summa: <b>${formattedAmount}</b>\n` +
         (description ? `📝 Izoh: ${description}\n` : '') +
         `\n/mening_qarzim — Barcha qarzlaringizni ko'rish`;
     } else {
-      message = `✅ <b>${shopName}</b>\n\n` +
+      message = `✅ <b>${escapeHtml(shopName)}</b>\n\n` +
         `To'lov qayd etildi:\n` +
         `💰 Summa: <b>${formattedAmount}</b>\n` +
         (description ? `📝 Izoh: ${description}\n` : '') +

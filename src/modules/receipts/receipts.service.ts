@@ -1,5 +1,6 @@
 import { query } from '../../config/database';
 import { sendTelegramPhoto } from '../telegram-bot/bot.service';
+import { escapeHtml } from '../../utils/html';
 
 export class ReceiptsService {
   async sendReceipt(ownerId: string, customerId: string, message: string | undefined, photo: Buffer) {
@@ -26,7 +27,7 @@ export class ReceiptsService {
     }
 
     const shopName = customer.business_name || customer.owner_name || "Do'kon";
-    const caption = `🧾 <b>${shopName}</b>\n\n${message || 'Rasmiy chek'}\n\n— Debter AI orqali avtomatik yaratildi`;
+    const caption = `🧾 <b>${escapeHtml(shopName)}</b>\n\n${escapeHtml(message || 'Rasmiy chek')}\n\n— Debter AI orqali avtomatik yaratildi`;
 
     await sendTelegramPhoto(chatId, photo, caption);
 

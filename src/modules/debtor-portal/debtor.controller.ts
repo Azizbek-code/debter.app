@@ -8,6 +8,7 @@ import { sendTelegramMessage } from '../telegram-bot/bot.service';
 import { success, error, notFound } from '../../utils/apiResponse';
 import { logger } from '../../utils/logger';
 import { isEncrypted, decrypt } from '../../utils/encryption';
+import { escapeHtml } from '../../utils/html';
 
 // === Owner-side endpoints (manage debtor access) ===
 
@@ -256,7 +257,7 @@ export async function sendPortalLink(req: Request, res: Response) {
 
       await sendTelegramMessage(
         chatId,
-        `📋 <b>${shopName}</b>\n\n` +
+        `📋 <b>${escapeHtml(shopName)}</b>\n\n` +
         `Sizning shaxsiy qarz portalingiz:\n` +
         `${portalLink}\n\n` +
         `Bu link orqali:\n` +

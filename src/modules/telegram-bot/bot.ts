@@ -13,6 +13,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { sendDebtorReminderNow } from '../scheduler/dailyReminder.service';
 import { formatMoney as formatMoneyUtil } from '../../utils/money';
 import { convertCurrency, SUPPORTED_CURRENCIES } from '../currency/currency.service';
+import { escapeHtml } from '../../utils/html';
 import {
   sendTelegramMessage,
   sendTelegramReminder,
@@ -509,7 +510,7 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
     const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
     await sendTelegramMessage(
       chatId,
-      `Assalomu alaykum, <b>${existing.rows[0].full_name || firstName}</b>! 👋\n\n` +
+      `Assalomu alaykum, <b>${escapeHtml(existing.rows[0].full_name || firstName)}</b>! 👋\n\n` +
       `Siz allaqachon Debter hisobingiz bilan bog'langansiz.\n\n` +
       `Buyruqlar:\n` +
       `/qarz — Umumiy qarz holati\n` +
@@ -537,7 +538,7 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
   if (debtorLink.rows.length > 0) {
     await sendTelegramMessage(
       chatId,
-      `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
+      `Assalomu alaykum, <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
       `Siz qarzdor sifatida ro'yxatdan o'tgansiz.\n\n` +
       `/mening_qarzim — Qarzlaringizni ko'rish\n` +
       `/yordam — Yordam`,
@@ -549,7 +550,7 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
   // New user — ask for phone number to register
   await sendTelegramMessage(
     chatId,
-    `Assalomu alaykum, <b>${firstName}</b>! 👋\n\n` +
+    `Assalomu alaykum, <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
     `<b>Debter</b> — qarz va to'lovlarni boshqarish tizimi.\n\n` +
     `Ro'yxatdan o'tish uchun telefon raqamingizni ulashing 👇`,
     {
@@ -997,7 +998,7 @@ async function handleCustomersCommand(message: TelegramMessage): Promise<void> {
 
   let text = '👥 <b>Eng ko\'p qarzdorlar (Top 5)</b>\n\n';
   topDebtors.rows.forEach((row: any, index: number) => {
-    text += `${index + 1}. <b>${row.name}</b> — ${formatAmount(parseFloat(row.balance), user.currency)}\n`;
+    text += `${index + 1}. <b>${escapeHtml(row.name)}</b> — ${formatAmount(parseFloat(row.balance), user.currency)}\n`;
   });
 
   await sendTelegramMessage(chatId, text);
@@ -1193,11 +1194,11 @@ async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
   await sendTelegramMessage(
     chatId,
     `👤 <b>Hisob ma'lumotlari</b>\n\n` +
-    `<b>Ism:</b> ${profile.full_name}\n` +
-    `<b>Telefon:</b> ${profile.phone || 'kiritilmagan'}\n` +
-    `<b>Biznes:</b> ${profile.business_name || 'kiritilmagan'}\n` +
-    `<b>Rol:</b> ${profile.role}\n` +
-    `<b>Til:</b> ${profile.language || 'uz'}\n\n` +
+    `<b>Ism:</b> ${escapeHtml(profile.full_name)}\n` +
+    `<b>Telefon:</b> ${escapeHtml(profile.phone || 'kiritilmagan')}\n` +
+    `<b>Biznes:</b> ${escapeHtml(profile.business_name || 'kiritilmagan')}\n` +
+    `<b>Rol:</b> ${escapeHtml(profile.role)}\n` +
+    `<b>Til:</b> ${escapeHtml(profile.language || 'uz')}\n\n` +
     `📊 <b>Statistika:</b>\n` +
     `👥 Mijozlar: ${s.customers_count}\n` +
     `💰 Jami qarz: ${formatAmount(Math.round(parseFloat(s.total_debt)), profile.currency)}\n` +
@@ -1421,9 +1422,7 @@ function buildVoiceConfirmText(pending: PendingVoiceAction): string {
   return text;
 }
 
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
+
 
 /**
  * Confirm and save a voice transaction to an existing (matched) customer

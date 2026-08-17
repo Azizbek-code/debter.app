@@ -4,6 +4,7 @@ import { isEncrypted, decrypt } from '../../utils/encryption';
 import { getOutstandingBalance, assertPaymentWithinBalance } from '../../utils/debtBalance';
 import { logger } from '../../utils/logger';
 import { NotificationsService } from '../notifications/notifications.service';
+import { escapeHtml } from '../../utils/html';
 
 const notificationsService = new NotificationsService();
 
@@ -100,13 +101,6 @@ export async function getDebtorSummary(customerId: string, ownerId: string) {
     transactions,
   };
 }
-
-const escapeHtml = (value: string | null | undefined): string =>
-  (value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 
 /**
  * Render a beautiful "Nasiya Chek" (IOU receipt) as a standalone HTML page.

@@ -4,6 +4,7 @@ import { query } from '../../config/database';
 import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { sendTelegramMessage } from './bot.service';
+import { escapeHtml } from '../../utils/html';
 
 const APP_VERSION = JSON.parse(
   fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8')
@@ -19,10 +20,6 @@ const UPDATE_MESSAGES: Record<string, string> = {
     '• ⚡ Umumiy barqarorlik yaxshilandi',
   ].join('\n'),
 };
-
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 
 export async function runUpdateNotifier(): Promise<void> {
   if (!env.TELEGRAM_BOT_TOKEN) return;

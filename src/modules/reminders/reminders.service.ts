@@ -4,6 +4,7 @@ import { sendTelegramReminder, sendTelegramMessage } from '../telegram-bot/bot.s
 import { sendSMS } from '../../utils/sms';
 import { sendWhatsAppTemplate } from '../../utils/whatsapp';
 import { logger } from '../../utils/logger';
+import { escapeHtml } from '../../utils/html';
 
 export class RemindersService {
   async list(ownerId: string, filters: { status?: string; customer_id?: string; page?: number; limit?: number }) {
@@ -104,7 +105,7 @@ export class RemindersService {
       throw Object.assign(new Error('Mijozning Telegram ID topilmadi. Avval bot orqali ulaning.'), { statusCode: 400 });
     }
 
-    const message = customMessage || `Assalomu alaykum, ${customer.name}! ${customer.owner_name || 'Do\'konchi'} sizga eslatma yubormoqda: sizning ${new Intl.NumberFormat('uz-UZ').format(customer.total_debt)} so'm qarzdorligingiz mavjud. Iltimos, imkon qadar tezroq to'lang.`;
+    const message = customMessage || `Assalomu alaykum, ${escapeHtml(customer.name)}! ${escapeHtml(customer.owner_name || 'Do\'konchi')} sizga eslatma yubormoqda: sizning ${new Intl.NumberFormat('uz-UZ').format(customer.total_debt)} so'm qarzdorligingiz mavjud. Iltimos, imkon qadar tezroq to'lang.`;
 
     await sendTelegramMessage(telegramId, message);
 
