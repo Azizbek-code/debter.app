@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { checkLimit } from '../modules/subscription/subscription.service';
-import { forbidden } from '../utils/apiResponse';
+import { checkLimit, getUserLimits } from '../modules/subscription/subscription.service';
+import { error } from '../utils/apiResponse';
 
 type LimitField = 'customers_count' | 'transactions_count' | 'ai_calls_count';
 
@@ -14,11 +14,15 @@ export function requireLimit(field: LimitField) {
           transactions_count: 'Oylik tranzaksiyalar limiti tugagan. Obunani yangilang.',
           ai_calls_count: 'AI chaqiriqlar limiti tugagan. Obunani yangilang.',
         };
-        return forbidden(res, messages[field]);
+        let subscription;
+        try {
+          subscription = await getUserLimits(req.user!.userId);
+        } catch { /* ignore */ }
+        return error(res, messages[field], 403, { subscription });
       }
       next();
     } catch {
-      forbidden(res, 'Limit tekshirib bo\'lmadi. Keyinroq urinib ko\'ring.');
+      error(res, 'Limit tekshirib bo\'lmadi. Keyinroq urinib ko\'ring.', 403);
     }
   };
 }
