@@ -804,7 +804,7 @@ async function getCustomerDebts(ownerId: string, customerId: string, currency: s
   );
 
   const { total_debt, total_paid } = result.rows[0];
-  const outstanding = parseFloat(total_debt) - parseFloat(total_paid);
+  const outstanding = Math.round(parseFloat(total_debt) - parseFloat(total_paid));
 
   if (outstanding <= 0) {
     return '🎉 Sizda qarz yo\'q! Barcha to\'lovlar amalga oshirilgan.';
@@ -819,8 +819,8 @@ async function getCustomerDebts(ownerId: string, customerId: string, currency: s
   );
 
   let text = `💰 <b>Qarz holati:</b>\n`;
-  text += `Jami qarz: ${formatAmount(parseFloat(total_debt), currency)}\n`;
-  text += `To'langan: ${formatAmount(parseFloat(total_paid), currency)}\n`;
+  text += `Jami qarz: ${formatAmount(Math.round(parseFloat(total_debt)), currency)}\n`;
+  text += `To'langan: ${formatAmount(Math.round(parseFloat(total_paid)), currency)}\n`;
   text += `<b>Qoldiq: ${formatAmount(outstanding, currency)}</b>\n`;
 
   if (recentTx.rows.length > 0) {
@@ -945,7 +945,7 @@ async function handleDebtCommand(message: TelegramMessage): Promise<void> {
   );
 
   const { total_debt, total_paid, customer_count } = stats.rows[0];
-  const outstanding = parseFloat(total_debt) - parseFloat(total_paid);
+  const outstanding = Math.round(parseFloat(total_debt) - parseFloat(total_paid));
 
   const pendingReminders = await query(
     "SELECT COUNT(*) FROM reminders WHERE owner_id = $1 AND status = 'pending'",
@@ -955,8 +955,8 @@ async function handleDebtCommand(message: TelegramMessage): Promise<void> {
   await sendTelegramMessage(
     chatId,
     `📊 <b>Qarz holati</b>\n\n` +
-    `💰 Jami qarz: <b>${formatAmount(parseFloat(total_debt), user.currency)}</b>\n` +
-    `✅ To'langan: <b>${formatAmount(parseFloat(total_paid), user.currency)}</b>\n` +
+    `💰 Jami qarz: <b>${formatAmount(Math.round(parseFloat(total_debt)), user.currency)}</b>\n` +
+    `✅ To'langan: <b>${formatAmount(Math.round(parseFloat(total_paid)), user.currency)}</b>\n` +
     `📍 Qoldiq: <b>${formatAmount(outstanding, user.currency)}</b>\n\n` +
     `👥 Mijozlar: ${customer_count}\n` +
     `🔔 Kutilayotgan eslatmalar: ${pendingReminders.rows[0].count}`
@@ -1188,7 +1188,7 @@ async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
   );
 
   const s = stats.rows[0];
-  const outstanding = parseFloat(s.total_debt) - parseFloat(s.total_paid);
+  const outstanding = Math.round(parseFloat(s.total_debt) - parseFloat(s.total_paid));
 
   await sendTelegramMessage(
     chatId,
@@ -1200,8 +1200,8 @@ async function handleMyAccountCommand(message: TelegramMessage): Promise<void> {
     `<b>Til:</b> ${profile.language || 'uz'}\n\n` +
     `📊 <b>Statistika:</b>\n` +
     `👥 Mijozlar: ${s.customers_count}\n` +
-    `💰 Jami qarz: ${formatAmount(parseFloat(s.total_debt), profile.currency)}\n` +
-    `✅ To'langan: ${formatAmount(parseFloat(s.total_paid), profile.currency)}\n` +
+    `💰 Jami qarz: ${formatAmount(Math.round(parseFloat(s.total_debt)), profile.currency)}\n` +
+    `✅ To'langan: ${formatAmount(Math.round(parseFloat(s.total_paid)), profile.currency)}\n` +
     `📍 Qoldiq: ${formatAmount(outstanding, profile.currency)}\n\n` +
     `🔗 <b>QR link (mijozlar uchun):</b>\n` +
     `<code>${qrLink}</code>\n\n` +

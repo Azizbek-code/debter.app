@@ -83,8 +83,8 @@ export async function getDebtorSummary(customerId: string, ownerId: string) {
     ),
   ]);
 
-  const totalDebt = parseFloat(balanceRows[0]?.total_debt || '0');
-  const totalPaid = parseFloat(balanceRows[0]?.total_paid || '0');
+  const totalDebt = Math.round(parseFloat(balanceRows[0]?.total_debt || '0'));
+  const totalPaid = Math.round(parseFloat(balanceRows[0]?.total_paid || '0'));
 
   if (customer[0] && isEncrypted(customer[0].phone_encrypted)) {
     customer[0].phone = decrypt(customer[0].phone_encrypted, ownerId);

@@ -14,7 +14,7 @@ export async function getOutstandingBalance(ownerId: string, customerId: string)
      FROM transactions WHERE owner_id = $1 AND customer_id = $2`,
     [ownerId, customerId]
   );
-  return parseFloat(res.rows[0]?.balance || 0);
+  return Math.round(parseFloat(res.rows[0]?.balance || 0));
 }
 
 /**
@@ -26,7 +26,7 @@ export function assertPaymentWithinBalance(amount: number, balance: number): voi
   if (amount > balance) {
     throw Object.assign(
       new Error(
-        `To'lov qarz miqdoridan oshib keta olmaydi. Qoldiq qarz: ${balance.toLocaleString('uz-UZ')} so'm`
+        `To'lov qarz miqdoridan oshib keta olmaydi. Qoldiq qarz: ${Math.round(balance).toLocaleString('uz-UZ')} so'm`
       ),
       { statusCode: 400 }
     );

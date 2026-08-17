@@ -295,10 +295,10 @@ export async function getDigest(ownerId: string): Promise<DigestData> {
 
   return {
     currency,
-    dueToday: dueRows.rows.map((d: any) => ({ id: d.id, name: d.name, amount: parseFloat(d.amount) })),
-    overdue: overdueRows.rows.map((d: any) => ({ id: d.id, name: d.name, amount: parseFloat(d.amount), due_date: d.due_date })),
-    totalDebt: parseFloat(row.total_debt) - parseFloat(row.total_paid),
-    totalPaid: parseFloat(row.total_paid),
+    dueToday: dueRows.rows.map((d: any) => ({ id: d.id, name: d.name, amount: Math.round(parseFloat(d.amount)) })),
+    overdue: overdueRows.rows.map((d: any) => ({ id: d.id, name: d.name, amount: Math.round(parseFloat(d.amount)), due_date: d.due_date })),
+    totalDebt: Math.round(parseFloat(row.total_debt) - parseFloat(row.total_paid)),
+    totalPaid: Math.round(parseFloat(row.total_paid)),
     debtorsCount: parseInt(row.debtors_count) || 0,
     activeCustomers: parseInt(row.debtors_count) || 0,
     transactionCount: parseInt(row.tx_count) || 0,

@@ -78,13 +78,13 @@ export class DashboardService {
       [ownerId]
     );
 
-    const total_debt = Number(stats.rows?.[0]?.total_debt ?? 0);
-    const total_paid = Number(stats.rows?.[0]?.total_paid ?? 0);
+    const total_debt = Math.round(Number(stats.rows?.[0]?.total_debt ?? 0));
+    const total_paid = Math.round(Number(stats.rows?.[0]?.total_paid ?? 0));
 
     return {
       total_debt,
       total_paid,
-      outstanding: total_debt - total_paid,
+      outstanding: Math.round(total_debt - total_paid),
       customer_count: Number(customers.rows?.[0]?.count ?? 0),
     };
   }
@@ -185,9 +185,9 @@ export class DashboardService {
       id: r.id,
       name: r.name,
       phone: r.phone,
-      total_debt: parseFloat(r.total_debt),
-      paid: parseFloat(r.paid),
-      outstanding: parseFloat(r.outstanding),
+      total_debt: Math.round(parseFloat(r.total_debt)),
+      paid: Math.round(parseFloat(r.paid)),
+      outstanding: Math.round(parseFloat(r.outstanding)),
     }));
   }
 }
