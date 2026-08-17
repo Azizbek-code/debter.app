@@ -172,7 +172,7 @@ export class AdminService {
     return result.rows[0];
   }
 
-  async changeUserPlan(userId: string, planName: string, billingPeriod: 'monthly' | 'yearly') {
+  async changeUserPlan(userId: string, planName: string, billingPeriod: 'monthly' | 'yearly', amount?: number) {
     const userResult = await query('SELECT id FROM profiles WHERE id = $1', [userId]);
     if (userResult.rows.length === 0) {
       throw Object.assign(new Error('Foydalanuvchi topilmadi'), { statusCode: 404 });
@@ -207,15 +207,20 @@ export class AdminService {
       [userId, plan.id, billingPeriod, periodEnd]
     );
 
+    const paymentAmount = amount ?? (billingPeriod === 'monthly'
+      ? parseFloat(plan.price_monthly) || 0
+      : parseFloat(plan.price_yearly) || parseFloat(plan.price_monthly) * 12 || 0);
+
     await query(
       `INSERT INTO payments (user_id, subscription_id, amount, provider, status, paid_at)
-       VALUES ($1, $2, 0, 'manual', 'completed', NOW())`,
-      [userId, subResult.rows[0].id]
+       VALUES ($1, $2, $3, 'manual', 'completed', NOW())`,
+      [userId, subResult.rows[0].id, Math.round(paymentAmount)]
     );
 
     return {
       subscription: subResult.rows[0],
       plan: { name: plan.name, display_name: plan.display_name },
+      payment_amount: Math.round(paymentAmount),
     };
   }
 

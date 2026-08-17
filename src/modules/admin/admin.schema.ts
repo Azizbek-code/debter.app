@@ -7,6 +7,7 @@ export const updateUserRoleSchema = z.object({
 export const changeUserPlanSchema = z.object({
   plan_name: z.string().min(1),
   billing_period: z.enum(['monthly', 'yearly']).default('monthly'),
+  amount: z.number().min(0).optional(),
 });
 
 export const adminQuerySchema = z.object({

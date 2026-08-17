@@ -249,11 +249,12 @@ export class AdminController {
 
   async changeUserPlan(req: Request, res: Response, next: NextFunction) {
     try {
-      const { plan_name, billing_period } = req.body;
+      const { plan_name, billing_period, amount } = req.body;
       const data = await adminService.changeUserPlan(
         req.params.id as string,
         plan_name,
-        billing_period || 'monthly'
+        billing_period || 'monthly',
+        amount
       );
       api.success(res, { message: 'Tarif muvaffaqiyatli o\'zgartirildi', data });
     } catch (error) {
