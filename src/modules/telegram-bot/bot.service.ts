@@ -89,7 +89,7 @@ export async function sendTelegramReminder(
   if (reminderId) {
     inlineKeyboard.push([
       { text: '✅ To\'landi', callback_data: `reminder_paid:${reminderId}` },
-      { text: '⏰ Keyinroq', callback_data: `reminder_later:${reminderId}` },
+      { text: '🔄 Yana eslatma', callback_data: `reminder_later:${reminderId}` },
     ]);
   }
 

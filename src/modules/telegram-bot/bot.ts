@@ -1612,9 +1612,8 @@ async function handleReminderPaid(
   chatId: string,
   callbackQuery: TelegramCallbackQuery
 ): Promise<void> {
-  // Get reminder details
   const reminder = await query(
-    `SELECT r.*, t.amount, t.owner_id, c.name as customer_name
+    `SELECT r.*, t.amount, t.owner_id, t.customer_id, c.name as customer_name
      FROM reminders r
      LEFT JOIN transactions t ON t.id = r.debt_id
      LEFT JOIN customers c ON c.id = r.customer_id
@@ -1627,25 +1626,33 @@ async function handleReminderPaid(
     return;
   }
 
-  // Mark reminder as handled
+  const r = reminder.rows[0];
+  const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+  const paymentUrl = `${webAppUrl}add?customer=${r.customer_id}&type=payment&amount=${r.amount}`;
+
   await query(
     "UPDATE reminders SET status = 'sent', sent_at = NOW() WHERE id = $1",
     [reminderId]
   );
 
-  await answerCallbackQuery(callbackQuery.id, 'To\'lov qayd etildi ✅');
+  await answerCallbackQuery(callbackQuery.id, "To'lov sahifasi ochilmoqda ✅");
   await sendTelegramMessage(
     chatId,
-    `✅ <b>${reminder.rows[0].customer_name}</b> uchun to'lov qayd etildi.\n` +
-    `Debter ilovasida tranzaksiyani tasdiqlang.`
+    `✅ <b>${r.customer_name}</b> — ${formatMoneyUtil(parseFloat(r.amount))} to'lovni tasdiqlang.`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💳 To\'lovni tasdiqlash', web_app: { url: paymentUrl } }],
+        ],
+      },
+    }
   );
 
-  // Retention: shop owner'ga push — qarzdor to'lovni tasdiqladi
   notificationsService
     .sendPushNotification(
-      reminder.rows[0].owner_id,
+      r.owner_id,
       'Qarzdor to\'lovni tasdiqladi',
-      `${reminder.rows[0].customer_name} eslatmaga "To'landi" deb javob berdi. Tasdiqlang.`,
+      `${r.customer_name} eslatmaga "To'landi" deb javob berdi. Tasdiqlang.`,
       { type: 'payment_confirmation' }
     )
     .catch((err: any) => {
@@ -1661,17 +1668,16 @@ async function handleReminderLater(
   chatId: string,
   callbackQuery: TelegramCallbackQuery
 ): Promise<void> {
-  // Reschedule reminder for 24 hours later
   await query(
-    `UPDATE reminders SET scheduled_time = NOW() + INTERVAL '24 hours'
-     WHERE id = $1 AND status = 'pending'`,
+    `UPDATE reminders SET scheduled_time = NOW() + INTERVAL '3 days'
+     WHERE id = $1 AND status IN ('pending', 'sent')`,
     [reminderId]
   );
 
-  await answerCallbackQuery(callbackQuery.id, '24 soatdan keyin eslatiladi ⏰');
+  await answerCallbackQuery(callbackQuery.id, '3 kundan keyin eslatiladi ⏰');
   await sendTelegramMessage(
     chatId,
-    '⏰ Eslatma 24 soatdan keyin qayta yuboriladi.'
+    '⏰ Eslatma 3 kundan keyin qayta yuboriladi.'
   );
 }
 
