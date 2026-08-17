@@ -164,4 +164,30 @@ export class DashboardService {
     );
     return result.rows;
   }
+
+  async getTopDebtors(ownerId: string, limit: number = 5) {
+    const result = await query(
+      `${fifoPaidDebtsCte()}
+       SELECT c.id, c.name, c.phone,
+              SUM(d.amount) as total_debt,
+              COALESCE(SUM(${fifoPaidForDebt()}), 0) as paid,
+              SUM(d.amount) - COALESCE(SUM(${fifoPaidForDebt()}), 0) as outstanding
+       FROM _debt d
+       JOIN customers c ON c.id = d.customer_id AND c.deleted_at IS NULL
+       WHERE d.owner_id = $1
+       GROUP BY c.id, c.name, c.phone
+       HAVING SUM(d.amount) - COALESCE(SUM(${fifoPaidForDebt()}), 0) > 0
+       ORDER BY outstanding DESC
+       LIMIT $2`,
+      [ownerId, limit]
+    );
+    return result.rows.map((r: any) => ({
+      id: r.id,
+      name: r.name,
+      phone: r.phone,
+      total_debt: parseFloat(r.total_debt),
+      paid: parseFloat(r.paid),
+      outstanding: parseFloat(r.outstanding),
+    }));
+  }
 }

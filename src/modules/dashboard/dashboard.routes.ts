@@ -12,6 +12,7 @@ router.get('/', controller.getTmaDashboard);
 router.get('/stats', controller.getStats);
 router.get('/daily-payments', controller.getDailyPayments);
 router.get('/recent-activity', controller.getRecentActivity);
+router.get('/debtors', controller.getTopDebtors);
 router.get('/ai-insight', aiLimiter, controller.getAIInsight);
 
 export default router;

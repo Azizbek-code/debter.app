@@ -45,6 +45,16 @@ export class DashboardController {
     }
   }
 
+  async getTopDebtors(req: Request, res: Response, next: NextFunction) {
+    try {
+      const limit = parseInt(req.query.limit as string) || 5;
+      const data = await dashboardService.getTopDebtors(req.user!.userId, limit);
+      api.success(res, { data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getAIInsight(req: Request, res: Response, next: NextFunction) {
     try {
       const insight = await aiService.generateFinancialInsight(req.user!.userId);
