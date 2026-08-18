@@ -2,6 +2,8 @@ import { Pool, PoolClient } from 'pg';
 import { env } from './env';
 import { logger } from '../utils/logger';
 
+// Simple pool configuration without DNS resolution
+// We'll handle IPv4/IPv6 issues at the connection level if needed
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
   max: 50, // Increased for Supabase (higher connection limit)
