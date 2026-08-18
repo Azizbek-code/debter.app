@@ -82,6 +82,15 @@ export function setupTelegramBot(app: Express): void {
   app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
     try {
       const update: TelegramUpdate = req.body;
+      
+      // Log incoming webhook for debugging
+      logger.info(`Telegram webhook received: ${JSON.stringify({
+        update_id: update.update_id,
+        has_message: !!update.message,
+        has_callback: !!update.callback_query,
+        chat_id: update.message?.chat?.id,
+        text: update.message?.text,
+      })}`);
 
       if (update.callback_query) {
         await handleCallbackQuery(update.callback_query);
@@ -92,6 +101,20 @@ export function setupTelegramBot(app: Express): void {
       res.sendStatus(200);
     } catch (error: any) {
       logger.error(`Telegram webhook error: ${error.message}`);
+      
+      // Try to send error message to user if possible
+      if (update.message) {
+        const chatId = update.message.chat.id.toString();
+        try {
+          await sendTelegramMessage(
+            chatId,
+            '❌ Xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko\'ring yoki administrator bilan bog\'laning.'
+          );
+        } catch (sendError) {
+          logger.error(`Failed to send error message to user: ${sendError.message}`);
+        }
+      }
+      
       // Always return 200 to Telegram to prevent retries
       res.sendStatus(200);
     }
@@ -486,81 +509,90 @@ async function handleStartCommand(message: TelegramMessage): Promise<void> {
   const firstName = message.from.first_name;
   const text = message.text || '';
 
-  // Check for QR deep link: /start shop_<owner_id>
-  const deepLinkMatch = text.match(/\/start\s+shop_(.+)/);
-  if (deepLinkMatch) {
-    await handleDebtorPortalLink(message, deepLinkMatch[1]);
-    return;
-  }
+  try {
+    // Check for QR deep link: /start shop_<owner_id>
+    const deepLinkMatch = text.match(/\/start\s+shop_(.+)/);
+    if (deepLinkMatch) {
+      await handleDebtorPortalLink(message, deepLinkMatch[1]);
+      return;
+    }
 
-  // Check for personal portal deep link: /start debtor_<access_token>
-  const tokenLinkMatch = text.match(/\/start\s+debtor_(.+)/);
-  if (tokenLinkMatch) {
-    await handleDebtorTokenLink(message, tokenLinkMatch[1]);
-    return;
-  }
+    // Check for personal portal deep link: /start debtor_<access_token>
+    const tokenLinkMatch = text.match(/\/start\s+debtor_(.+)/);
+    if (tokenLinkMatch) {
+      await handleDebtorTokenLink(message, tokenLinkMatch[1]);
+      return;
+    }
 
-  // Check if user already linked as shop owner
-  const existing = await query(
-    'SELECT id, full_name FROM profiles WHERE telegram_id = $1',
-    [telegramId]
-  );
-
-  if (existing.rows.length > 0) {
-    const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
-    await sendTelegramMessage(
-      chatId,
-      `Assalomu alaykum, <b>${escapeHtml(existing.rows[0].full_name || firstName)}</b>! 👋\n\n` +
-      `Siz allaqachon Debter hisobingiz bilan bog'langansiz.\n\n` +
-      `Buyruqlar:\n` +
-      `/qarz — Umumiy qarz holati\n` +
-      `/mijozlar — Eng ko'p qarzdorlar\n` +
-      `/mening_qarzim — Sizning qarzlaringiz (mijoz sifatida)\n` +
-      `/yordam — Yordam\n\n` +
-      `Yoki menga savol yozing — AI yordamchi sifatida javob beraman.`,
-      {
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: '📱 Debter ilovasini ochish', web_app: { url: webAppUrl } }],
-          ],
-        },
-      }
+    // Check if user already linked as shop owner
+    const existing = await query(
+      'SELECT id, full_name FROM profiles WHERE telegram_id = $1',
+      [telegramId]
     );
-    return;
-  }
 
-  // Check if this telegram user is already linked as a debtor (customer)
-  const debtorLink = await query(
-    'SELECT id, owner_id FROM debtor_telegram_links WHERE telegram_id = $1',
-    [telegramId]
-  );
+    if (existing.rows.length > 0) {
+      const webAppUrl = env.TELEGRAM_WEBAPP_URL || 'https://debter-tma.vercel.app/';
+      await sendTelegramMessage(
+        chatId,
+        `Assalomu alaykum, <b>${escapeHtml(existing.rows[0].full_name || firstName)}</b>! 👋\n\n` +
+        `Siz allaqachon Debter hisobingiz bilan bog'langansiz.\n\n` +
+        `Buyruqlar:\n` +
+        `/qarz — Umumiy qarz holati\n` +
+        `/mijozlar — Eng ko'p qarzdorlar\n` +
+        `/mening_qarzim — Sizning qarzlaringiz (mijoz sifatida)\n` +
+        `/yordam — Yordam\n\n` +
+        `Yoki menga savol yozing — AI yordamchi sifatida javob beraman.`,
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '📱 Debter ilovasini ochish', web_app: { url: webAppUrl } }],
+            ],
+          },
+        }
+      );
+      return;
+    }
 
-  if (debtorLink.rows.length > 0) {
+    // Check if this telegram user is already linked as a debtor (customer)
+    const debtorLink = await query(
+      'SELECT id, owner_id FROM debtor_telegram_links WHERE telegram_id = $1',
+      [telegramId]
+    );
+
+    if (debtorLink.rows.length > 0) {
+      await sendTelegramMessage(
+        chatId,
+        `Assalomu alaykum, <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
+        `Siz qarzdor sifatida ro'yxatdan o'tgansiz.\n\n` +
+        `/mening_qarzim — Qarzlaringizni ko'rish\n` +
+        `/yordam — Yordam`,
+        { reply_markup: debtorKeyboard() }
+      );
+      return;
+    }
+
+    // New user — ask for phone number to register
     await sendTelegramMessage(
       chatId,
       `Assalomu alaykum, <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
-      `Siz qarzdor sifatida ro'yxatdan o'tgansiz.\n\n` +
-      `/mening_qarzim — Qarzlaringizni ko'rish\n` +
-      `/yordam — Yordam`,
-      { reply_markup: debtorKeyboard() }
+      `<b>Debter</b> — qarz va to'lovlarni boshqarish tizimi.\n\n` +
+      `Ro'yxatdan o'tish uchun telefon raqamingizni ulashing 👇`,
+      {
+        reply_markup: {
+          keyboard: [[{ text: '📱 Telefon raqamni ulashish', request_contact: true }]],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        },
+      }
     );
-    return;
+  } catch (error: any) {
+    logger.error(`Error in handleStartCommand: ${error.message}`);
+    await sendTelegramMessage(
+      chatId,
+      '❌ Ma\'lumotlarni yuklashda xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko\'ring.'
+    );
+    throw error;
   }
-
-  // New user — ask for phone number to register
-  await sendTelegramMessage(
-    chatId,
-    `Assalomu alaykum, <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
-    `<b>Debter</b> — qarz va to'lovlarni boshqarish tizimi.\n\n` +
-    `Ro'yxatdan o'tish uchun telefon raqamingizni ulashing 👇`,
-    {
-      reply_markup: {
-        keyboard: [[{ text: '📱 Telefon raqamni ulashish', request_contact: true }]],
-        resize_keyboard: true,
-        one_time_keyboard: true,
-      },
-    }
-  );
 }
 
 /**

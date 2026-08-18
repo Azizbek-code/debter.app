@@ -4,7 +4,7 @@ import { logger } from '../utils/logger';
 
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
-  max: 20,
+  max: 50, // Increased for Supabase (higher connection limit)
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 30000,
 });

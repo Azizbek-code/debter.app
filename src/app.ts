@@ -39,7 +39,15 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 app.use(cors(corsOptions));
-app.use(generalLimiter);
+
+// Apply rate limiter to all routes except Telegram webhook
+app.use((req, res, next) => {
+  if (req.path === '/api/telegram/webhook') {
+    next(); // Skip rate limiter for Telegram webhook
+  } else {
+    generalLimiter(req, res, next);
+  }
+});
 
 // Body parsing
 app.use(express.json({ limit: '10mb' }));
