@@ -7,8 +7,6 @@ export const pool = new Pool({
   max: 50, // Increased for Supabase (higher connection limit)
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 30000,
-  // Force IPv4 to avoid ENETUNREACH errors on some platforms
-  family: 4,
 });
 
 pool.on('error', (err) => {
