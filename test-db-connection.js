@@ -1,62 +1,20 @@
-// Quick database connection test with IPv4 resolution
+// Quick database connection test with IPv4 pooler
 const { Pool } = require('pg');
-const dns = require('dns').promises;
 require('dotenv').config({ path: './.env' });
 
-async function getIPv4Address(hostname) {
-  try {
-    // Try to resolve IPv4 address using different DNS servers
-    const { address } = await dns.lookup(hostname, { family: 4 });
-    return address;
-  } catch (error) {
-    console.log(`IPv4 lookup failed for ${hostname}, trying alternative DNS...`);
-    try {
-      // Try Google DNS
-      const { address } = await dns.lookup(hostname, { family: 4, hints: dns.ADDRCONFIG });
-      return address;
-    } catch (error2) {
-      console.log('All IPv4 lookups failed, using original hostname');
-      return hostname;
-    }
-  }
-}
-
-async function createPool() {
-  const dbUrl = process.env.DATABASE_URL;
-  const hostname = 'db.qliraroxdypxtxgioyfm.supabase.co';
-  
-  try {
-    const ipv4Address = await getIPv4Address(hostname);
-    console.log(`Resolved ${hostname} to: ${ipv4Address}`);
-    
-    // Replace hostname with IP address if we got one
-    const modifiedUrl = ipv4Address !== hostname 
-      ? dbUrl.replace(hostname, ipv4Address)
-      : dbUrl;
-      
-    console.log('Using connection URL:', modifiedUrl.replace(/:[^:@]+@/, ':****@'));
-      
-    return new Pool({
-      connectionString: modifiedUrl,
-      max: 5,
-      connectionTimeoutMillis: 10000,
-    });
-  } catch (error) {
-    console.log('Using original connection string');
-    return new Pool({
-      connectionString: dbUrl,
-      max: 5,
-      connectionTimeoutMillis: 10000,
-    });
-  }
-}
+// Test with Supabase IPv4 pooler
+const ipv4PoolerUrl = 'postgresql://postgres.qliraroxdypxtxgioyfm:bZLOMdq8zy0fcp3s@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true';
 
 async function testConnection() {
+  const pool = new Pool({
+    connectionString: ipv4PoolerUrl,
+    max: 5,
+    connectionTimeoutMillis: 10000,
+  });
+
   try {
-    console.log('Testing database connection...');
-    console.log('Original DATABASE_URL:', process.env.DATABASE_URL.replace(/:[^:@]+@/, ':****@'));
-    
-    const pool = await createPool();
+    console.log('Testing Supabase IPv4 pooler connection...');
+    console.log('Connection URL:', ipv4PoolerUrl.replace(/:[^:@]+@/, ':****@'));
     
     const result = await pool.query('SELECT NOW() as current_time, version() as db_version');
     console.log('✅ Database connection successful!');
@@ -78,9 +36,10 @@ async function testConnection() {
     }
     
     await pool.end();
-    console.log('✅ Connection test completed successfully');
+    console.log('✅ IPv4 pooler connection test completed successfully');
   } catch (error) {
     console.error('❌ Database connection failed:', error.message);
+    await pool.end();
     process.exit(1);
   }
 }

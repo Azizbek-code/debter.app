@@ -1,8 +1,15 @@
 import fs from 'fs';
 import path from 'path';
-import { pool } from '../config/database';
+import { Pool } from 'pg';
+import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { ensureAdmin } from './seed-admin';
+
+const pool = new Pool({
+  connectionString: env.DIRECT_URL || env.DATABASE_URL,
+  max: 5,
+  connectionTimeoutMillis: 30000,
+});
 
 async function migrate() {
   const migrationsDir = path.join(__dirname, 'migrations');
