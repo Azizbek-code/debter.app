@@ -156,13 +156,38 @@ export class AIService {
 
       await this.logUsage(ownerId, 'voice_command');
 
-      const extracted = await this.resolveFromParsed(ownerId, {
-        customer_name: parsed.mijoz,
-        amount: parsed.summa,
-        type: parsed.turi === "to'lov" ? 'payment' : parsed.turi === 'qarz' ? 'debt' : null,
-      });
+      const entries = [];
+      for (const entry of parsed.entries) {
+        const resolved = await this.resolveFromParsed(ownerId, {
+          customer_name: entry.mijoz,
+          amount: entry.summa,
+          type: entry.turi === "to'lov" ? 'payment' : entry.turi === 'qarz' ? 'debt' : null,
+        });
+        entries.push({ ...resolved, matn: entry.matn });
+      }
 
-      return { transcription: parsed.matn || '', extracted };
+      const transcription = entries
+        .map((e) => e.matn)
+        .filter((t) => t)
+        .join(' ')
+        .trim();
+
+      // Keep bot compatibility: promote first entry's fields to the top level
+      // (the bot only ever handles a single transaction card), while the TMA
+      // frontend consumes the full `entries` array for multi-customer flows.
+      const first = entries[0] || {};
+      const extracted = {
+        entries,
+        customer_name: first.customer_name ?? null,
+        amount: first.amount ?? null,
+        type: first.type ?? null,
+        resolution: first.resolution ?? 'not_found',
+        matched_customer: first.matched_customer ?? null,
+        candidates: first.candidates ?? [],
+        match_confidence: first.match_confidence ?? 0,
+      };
+
+      return { transcription, extracted };
     } finally {
       fs.unlink(audioFilePath, () => {});
     }
@@ -258,10 +283,13 @@ Faqat JSON qaytar, boshqa hech narsa yozma. Agar biror ma'lumot topilmasa, null 
           resolution: 'fuzzy',
         };
       }
+      // Nothing matched confidently — still surface the closest fuzzy matches
+      // so the UI can offer "o'xshash: Azizbek, Azimbek" suggestions.
+      const fuzzyCandidates = fuzzySearchCustomers(customers.rows, customerName, 0.4).slice(0, 5);
       return {
         matched_customer: null,
         match_confidence: 0,
-        candidates: [],
+        candidates: fuzzyCandidates,
         resolution: 'not_found',
       };
     }

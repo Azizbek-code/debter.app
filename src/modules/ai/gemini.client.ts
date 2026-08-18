@@ -83,11 +83,15 @@ function extractJson(text: string): any {
   }
 }
 
-export interface VoiceTransaction {
+export interface VoiceTransactionEntry {
   mijoz: string | null;
   summa: number | null;
   turi: 'qarz' | "to'lov" | null;
   matn: string | null;
+}
+
+export interface VoiceTransaction {
+  entries: VoiceTransactionEntry[];
 }
 
 function currencyLabel(currency: string): string {
@@ -99,9 +103,14 @@ function currencyLabel(currency: string): string {
 const VOICE_SYSTEM_PROMPT = (currency: string = 'UZS') =>
   `Siz Debter AI yordamchisiz. Audiodan yoki rasm (OCR)dan mijoz ismi, qarz/to'lov summasi va turini aniqlaysiz. Lahjalarni (masalan: 'illi min' = 50000, 'kar ziyos' = qarz) to'g'ri o'zbekchaga ta'vil qiling va quyidagi JSON formatda qaytaring:
 {
-  "mijoz": string | null,
-  "summa": number | null,
-  "turi": "qarz" | "to'lov"
+  "entries": [
+    {
+      "mijoz": string | null,
+      "summa": number | null,
+      "turi": "qarz" | "to'lov",
+      "matn": string | null
+    }
+  ]
 }
 
 Foydalanuvchi valyutasi: ${currencyLabel(currency)}.
@@ -111,17 +120,31 @@ MUHIM — "summa" maydoni:
 - Misollar: "50 som" → 50, "50 ming" → 50000, "3 ming so'm" → 3000, "bir yuz" → 100, "yuz ming" → 100000, "250000" → 250000.
 - "som" yoki "so'm" birlik sifatida 1 ga teng. Faqat "ming" aytilgan bo'lsa 1000 ga ko'paytiriladi.
 
+MUHIM — "entries" maydoni:
+- Agar buyruqda BIR NECHTA mijoz qayd etilgan bo'lsa (masalan "Azbekka 50 ming, Botirga 30 ming qarz yoz"), har bir mijozni ALOHIDA entry sifatida yozing.
+- Har bir entryda o'sha mijozga tegishli summa va turi bo'lsin.
+- Agar bitta mijoz bo'lsa, entries da bitta element bo'lsin.
+
 Qo'shimcha talab: audioni "matn" maydonida AYNAN eshitilganicha, harfma-harf (fonetik tarzda) transkripsiya qiling. O'zingizdan mantiqan to'g'rilamang, grammatik xatolarni tuzatmang, so'zlarni almashtirmang va harflarni tushirib qoldirmang. Dialekt va so'zlashuv iboralari qanday talaffuz qilingan bo'lsa, xuddi shunday harfma-harf yozilsin.`;
 
 const VOICE_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    mijoz: { type: 'STRING' },
-    summa: { type: 'INTEGER' },
-    turi: { type: 'STRING', enum: ['qarz', "to'lov"] },
-    matn: { type: 'STRING' },
+    entries: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          mijoz: { type: 'STRING' },
+          summa: { type: 'INTEGER' },
+          turi: { type: 'STRING', enum: ['qarz', "to'lov"] },
+          matn: { type: 'STRING' },
+        },
+        required: ['mijoz', 'summa', 'turi', 'matn'],
+      },
+    },
   },
-  required: ['mijoz', 'summa', 'turi', 'matn'],
+  required: ['entries'],
 };
 
 /**
@@ -164,20 +187,26 @@ export async function extractVoiceTransaction(filePath: string, currency: string
   try {
     parsed = extractJson(text);
   } catch {
-    return { mijoz: null, summa: null, turi: null, matn: text || null };
+    return { entries: [] };
   }
 
-  return {
-    mijoz: typeof parsed.mijoz === 'string' && parsed.mijoz.trim() ? parsed.mijoz : null,
-    summa: typeof parsed.summa === 'number' && parsed.summa > 0 ? parsed.summa : null,
-    turi:
-      parsed.turi === "to'lov" || parsed.turi === 'tolov'
-        ? "to'lov"
-        : parsed.turi === 'qarz'
-          ? 'qarz'
-          : null,
-    matn: typeof parsed.matn === 'string' ? parsed.matn : null,
-  };
+  const rawEntries = Array.isArray(parsed.entries) && parsed.entries.length > 0 ? parsed.entries : [parsed];
+
+  const entries: VoiceTransactionEntry[] = rawEntries
+    .map((raw: any) => ({
+      mijoz: typeof raw?.mijoz === 'string' && raw.mijoz.trim() ? raw.mijoz : null,
+      summa: typeof raw?.summa === 'number' && raw.summa > 0 ? raw.summa : null,
+      turi:
+        raw?.turi === "to'lov" || raw?.turi === 'tolov'
+          ? "to'lov"
+          : raw?.turi === 'qarz'
+            ? 'qarz'
+            : null,
+      matn: typeof raw?.matn === 'string' ? raw.matn : null,
+    }))
+    .filter((e: VoiceTransactionEntry) => e.mijoz || e.summa);
+
+  return { entries };
 }
 
 /**
