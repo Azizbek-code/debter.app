@@ -80,9 +80,9 @@ export function setupTelegramBot(app: Express): void {
 
   // Register webhook route
   app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
+    const update: TelegramUpdate = req.body;
+    
     try {
-      const update: TelegramUpdate = req.body;
-      
       // Log incoming webhook for debugging
       logger.info(`Telegram webhook received: ${JSON.stringify({
         update_id: update.update_id,
@@ -110,7 +110,7 @@ export function setupTelegramBot(app: Express): void {
             chatId,
             '❌ Xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko\'ring yoki administrator bilan bog\'laning.'
           );
-        } catch (sendError) {
+        } catch (sendError: any) {
           logger.error(`Failed to send error message to user: ${sendError.message}`);
         }
       }
