@@ -44,8 +44,21 @@ describe('debtorService.generateAccessToken', () => {
 
     expect(result.token).toMatch(/^[a-f0-9]{32}$/);
     expect(result.token).toHaveLength(32);
-    // second call is the "deactivate old tokens" UPDATE
     expect(mockPoolQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it('reuses an active token instead of invalidating prior links for the same customer', async () => {
+    const existingToken = 'b'.repeat(32);
+    mockPoolQuery
+      .mockResolvedValueOnce({ rows: [{ id: 'c1' }] })
+      .mockResolvedValueOnce({
+        rows: [{ id: 't-old', customer_id: 'c1', owner_id: 'owner-1', token: existingToken, phone: null, is_active: true, expires_at: new Date(Date.now() + 86400000) }],
+      });
+
+    const result = await debtorService.generateAccessToken('owner-1', 'c1');
+
+    expect(result.token).toBe(existingToken);
+    expect(mockPoolQuery).toHaveBeenCalledTimes(2);
   });
 
   it('uses a 7-day expiry when requested', async () => {

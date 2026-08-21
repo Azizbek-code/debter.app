@@ -15,17 +15,36 @@ export async function generateAccessToken(ownerId: string, customerId: string, p
   );
   if (!customerCheck[0]) throw new Error('Mijoz topilmadi yoki sizga tegishli emas');
 
+  const { rows: activeTokenRows } = await pool.query(
+    `SELECT * FROM debtor_access_tokens
+     WHERE customer_id = $1 AND owner_id = $2
+       AND is_active = true
+       AND (expires_at IS NULL OR expires_at > NOW())
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [customerId, ownerId]
+  );
+
+  if (activeTokenRows[0]) {
+    const existingToken = activeTokenRows[0];
+    const normalizedPhone = phone && phone.trim() ? phone.trim() : existingToken.phone;
+
+    if (normalizedPhone && existingToken.phone !== normalizedPhone) {
+      await pool.query(
+        `UPDATE debtor_access_tokens SET phone = $1 WHERE id = $2`,
+        [normalizedPhone, existingToken.id]
+      );
+      existingToken.phone = normalizedPhone;
+    }
+
+    return existingToken;
+  }
+
   // 16 random bytes -> 32 hex chars. Fits the Telegram deep-link "start"
   // payload limit (64 chars) even with the "debtor_" prefix.
   const token = crypto.randomBytes(16).toString('hex');
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + expiresInDays);
-
-  await pool.query(
-    `UPDATE debtor_access_tokens SET is_active = false
-     WHERE customer_id = $1 AND owner_id = $2`,
-    [customerId, ownerId]
-  );
 
   const { rows } = await pool.query(
     `INSERT INTO debtor_access_tokens (customer_id, owner_id, token, phone, expires_at)
