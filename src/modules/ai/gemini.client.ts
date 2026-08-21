@@ -1,5 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
+import { spawnSync } from 'child_process';
+import { logger } from '../../utils/logger';
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env';
 
@@ -155,7 +158,18 @@ const VOICE_SCHEMA = {
  * structurally valid JSON object every time.
  */
 export async function extractVoiceTransaction(filePath: string, currency: string = 'UZS'): Promise<VoiceTransaction> {
-  const data = fs.readFileSync(filePath).toString('base64');
+  // Preprocess audio to reduce size and normalize sample rate/channel.
+  // This speeds up upload and model processing (mono, 16k WAV).
+  let processedPath: string | null = null;
+  try {
+    processedPath = await preprocessAudio(filePath);
+  } catch (err) {
+    logger.warn('Audio preprocessing failed, falling back to original file', err);
+    processedPath = null;
+  }
+
+  const targetPath = processedPath || filePath;
+  const data = fs.readFileSync(targetPath).toString('base64');
 
   const response = await withTimeout(
     genAI.models.generateContent({
@@ -206,7 +220,50 @@ export async function extractVoiceTransaction(filePath: string, currency: string
     }))
     .filter((e: VoiceTransactionEntry) => e.mijoz || e.summa);
 
-  return { entries };
+  // Clean up temporary preprocessed file if we created one.
+  try {
+    return { entries };
+  } finally {
+    if (processedPath) {
+      try {
+        fs.unlinkSync(processedPath);
+      } catch (err) {
+        // best-effort cleanup
+      }
+    }
+  }
+}
+
+async function preprocessAudio(filePath: string): Promise<string> {
+  const tmpDir = os.tmpdir();
+  const outPath = path.join(tmpDir, `debter_preprocessed_${Date.now()}.flac`);
+
+  // Use ffmpeg to remove leading/trailing silence, downmix to mono and
+  // resample to 16kHz, and encode as FLAC to reduce upload size.
+  // Example filter: silenceremove=start_periods=1:start_silence=0.4:start_threshold=-50dB:stop_periods=1:stop_silence=0.4:stop_threshold=-50dB
+  try {
+    const af = 'silenceremove=start_periods=1:start_silence=0.4:start_threshold=-50dB:stop_periods=1:stop_silence=0.4:stop_threshold=-50dB';
+    const args = ['-y', '-i', filePath, '-af', af, '-ac', '1', '-ar', '16000', '-compression_level', '5', outPath];
+    const res = spawnSync('ffmpeg', args, { timeout: 20000 });
+    if (res.status !== 0) {
+      const stderr = (res.stderr || '').toString();
+      throw new Error(`ffmpeg failed: ${stderr}`);
+    }
+
+    try {
+      const origStat = fs.statSync(filePath);
+      const newStat = fs.statSync(outPath);
+      logger.info(`Audio preprocessed: ${filePath} (${origStat.size} bytes) -> ${outPath} (${newStat.size} bytes)`);
+    } catch {}
+
+    return outPath;
+  } catch (err) {
+    // Ensure no stale temp file
+    try {
+      if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
+    } catch {}
+    throw err;
+  }
 }
 
 /**
