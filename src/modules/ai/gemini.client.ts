@@ -8,7 +8,41 @@ import { env } from '../../config/env';
 
 const MODEL = 'gemini-3.5-flash';
 
+
 const genAI = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+
+const ULTRA_FAST_DEBT_PROMPT = `You are a deterministic debt ledger parser.
+Return ONLY valid JSON.
+No markdown, no comments, no explanation, no extra text.
+
+Output schema:
+{
+  "debtor": "string | null",
+  "amount": number | null,
+  "currency": "UZS",
+  "description": "string | null"
+}
+
+Rules:
+1) debtor = name of the debtor/person mentioned in the text. If no clear name, set null.
+2) amount = numeric value only. Remove commas, spaces, currency symbols, words like "ming", "so'm", "som", "sum", "uzs", "rubl", "usd", etc.
+3) currency = "UZS" unless another explicit currency is clearly stated.
+4) description = the product/item/note text after removing debtor name and amount.
+5) Keep it short and factual.
+6) Handle Central Asian names and phonetic debt logs.
+7) If uncertain, prefer null over guessing.
+8) Output MUST be valid JSON only.`;
+
+const ULTRA_FAST_DEBT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    debtor: { type: 'STRING', nullable: true },
+    amount: { type: 'INTEGER', nullable: true },
+    currency: { type: 'STRING', enum: ['UZS'] },
+    description: { type: 'STRING', nullable: true },
+  },
+  required: ['debtor', 'amount', 'currency', 'description'],
+};
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -83,6 +117,51 @@ function extractJson(text: string): any {
         .replace(/,\s*$/g, '');
       return JSON.parse(repaired);
     }
+  }
+}
+
+export interface UltraFastDebtRecord {
+  debtor: string | null;
+  amount: number | null;
+  currency: 'UZS';
+  description: string | null;
+}
+
+export async function parseDebtFromTranscript(rawTranscribedText: string): Promise<UltraFastDebtRecord> {
+  const text = (rawTranscribedText || '').trim();
+  if (!text) {
+    return { debtor: null, amount: null, currency: 'UZS', description: null };
+  }
+
+  const response = await withTimeout(
+    genAI.models.generateContent({
+      model: MODEL,
+      contents: text,
+      config: {
+        systemInstruction: ULTRA_FAST_DEBT_PROMPT,
+        temperature: 0,
+        topP: 0.1,
+        candidateCount: 1,
+        maxOutputTokens: 64,
+        responseMimeType: 'application/json',
+        responseSchema: ULTRA_FAST_DEBT_SCHEMA,
+        httpOptions: HTTP_OPTIONS,
+      },
+    }),
+    1500,
+    'Fast debt parse'
+  );
+
+  try {
+    const parsed = extractJson(response.text || '{}');
+    return {
+      debtor: typeof parsed?.debtor === 'string' && parsed.debtor.trim() ? parsed.debtor.trim() : null,
+      amount: typeof parsed?.amount === 'number' ? parsed.amount : null,
+      currency: parsed?.currency === 'UZS' ? 'UZS' : 'UZS',
+      description: typeof parsed?.description === 'string' && parsed.description.trim() ? parsed.description.trim() : null,
+    };
+  } catch {
+    return { debtor: null, amount: null, currency: 'UZS', description: null };
   }
 }
 
