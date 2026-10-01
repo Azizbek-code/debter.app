@@ -1,20 +1,21 @@
-// Quick database connection test with IPv4 pooler
 const { Pool } = require('pg');
 require('dotenv').config({ path: './.env' });
 
-// Test with Supabase IPv4 pooler
-const ipv4PoolerUrl = 'postgresql://postgres.qliraroxdypxtxgioyfm:bZLOMdq8zy0fcp3s@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true';
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  throw new Error('DATABASE_URL is required');
+}
 
 async function testConnection() {
   const pool = new Pool({
-    connectionString: ipv4PoolerUrl,
+    connectionString,
     max: 5,
     connectionTimeoutMillis: 10000,
   });
 
   try {
-    console.log('Testing Supabase IPv4 pooler connection...');
-    console.log('Connection URL:', ipv4PoolerUrl.replace(/:[^:@]+@/, ':****@'));
+    console.log('Testing database connection from DATABASE_URL...');
     
     const result = await pool.query('SELECT NOW() as current_time, version() as db_version');
     console.log('✅ Database connection successful!');
@@ -36,7 +37,7 @@ async function testConnection() {
     }
     
     await pool.end();
-    console.log('✅ IPv4 pooler connection test completed successfully');
+    console.log('✅ Database connection test completed successfully');
   } catch (error) {
     console.error('❌ Database connection failed:', error.message);
     await pool.end();
