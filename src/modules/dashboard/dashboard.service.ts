@@ -2,6 +2,20 @@ import { query } from '../../config/database';
 import { fifoPaidDebtsCte, fifoPaidForDebt } from '../../utils/debtBalance';
 
 export class DashboardService {
+  private async getOwnerCashflow(ownerId: string) {
+    const result = await query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS cash_income,
+         COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS cash_expenses
+       FROM owner_cash_entries
+       WHERE owner_id = $1`,
+      [ownerId]
+    );
+    const cash_income = Number(result.rows[0]?.cash_income || 0);
+    const cash_expenses = Number(result.rows[0]?.cash_expenses || 0);
+    return { cash_income, cash_expenses, cash_balance: cash_income - cash_expenses };
+  }
+
   private async getTodayPaid(ownerId: string) {
     const result = await query(
       `SELECT COALESCE(SUM(amount), 0) as today_paid
@@ -96,11 +110,12 @@ export class DashboardService {
       [ownerId]
     );
 
-    const [summary, todayPaid, overdueDebt, obligationMonth] = await Promise.all([
+    const [summary, todayPaid, overdueDebt, obligationMonth, ownerCashflow] = await Promise.all([
       this.getFinancialSummary(ownerId),
       this.getTodayPaid(ownerId),
       this.getOverdueDebt(ownerId),
       this.getObligationMonth(ownerId),
+      this.getOwnerCashflow(ownerId),
     ]);
 
     return {
@@ -111,15 +126,17 @@ export class DashboardService {
       today_paid: todayPaid,
       customer_count: summary.customer_count,
       today_transactions: Number(todayTx.rows?.[0]?.count ?? 0),
+      ...ownerCashflow,
       ...obligationMonth,
     };
   }
 
   async getStats(ownerId: string) {
-    const [summary, todayPaid, overdueDebt] = await Promise.all([
+    const [summary, todayPaid, overdueDebt, ownerCashflow] = await Promise.all([
       this.getFinancialSummary(ownerId),
       this.getTodayPaid(ownerId),
       this.getOverdueDebt(ownerId),
+      this.getOwnerCashflow(ownerId),
     ]);
 
     const pendingReminders = await query(
@@ -134,6 +151,7 @@ export class DashboardService {
       today_paid: todayPaid,
       customer_count: summary.customer_count,
       pending_reminders: Number(pendingReminders.rows?.[0]?.count ?? 0),
+      ...ownerCashflow,
     };
   }
 
