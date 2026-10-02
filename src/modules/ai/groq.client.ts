@@ -21,7 +21,7 @@ export async function chatCompletion(
 ): Promise<string> {
   const response = await withTimeout(
     groq.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
+      model: env.GROQ_MODEL,
       messages,
       temperature: options?.temperature ?? 0.7,
       max_tokens: options?.max_tokens ?? 1024,
@@ -38,7 +38,7 @@ export async function chatCompletionStream(
 ) {
   const stream = await withTimeout(
     groq.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
+      model: env.GROQ_MODEL,
       messages,
       temperature: options?.temperature ?? 0.7,
       max_tokens: options?.max_tokens ?? 1024,

@@ -192,6 +192,7 @@ export class DashboardService {
               SUM(d.amount) - COALESCE(SUM(${fifoPaidForDebt()}), 0) as outstanding
        FROM _debt d
        JOIN customers c ON c.id = d.customer_id AND c.deleted_at IS NULL
+      LEFT JOIN _cust_paid cp ON cp.customer_id = d.customer_id
        WHERE d.owner_id = $1
        GROUP BY c.id, c.name, c.phone
        HAVING SUM(d.amount) - COALESCE(SUM(${fifoPaidForDebt()}), 0) > 0

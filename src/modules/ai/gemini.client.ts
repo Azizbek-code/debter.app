@@ -258,7 +258,7 @@ export async function extractVoiceTransaction(filePath: string, currency: string
           role: 'user',
           parts: [
             { text: 'Berilgan audio buyruqni tahlil qiling va JSON qaytaring.' },
-            { inlineData: { mimeType: mimeFor(filePath), data } },
+            { inlineData: { mimeType: processedPath ? 'audio/flac' : mimeFor(filePath), data } },
           ],
         },
       ],
@@ -326,7 +326,8 @@ async function preprocessAudio(filePath: string): Promise<string> {
     const res = spawnSync('ffmpeg', args, { timeout: 20000 });
     if (res.status !== 0) {
       const stderr = (res.stderr || '').toString();
-      throw new Error(`ffmpeg failed: ${stderr}`);
+      const detail = res.error?.message || stderr || `exit code ${res.status}`;
+      throw new Error(`ffmpeg failed: ${detail}`);
     }
 
     try {
