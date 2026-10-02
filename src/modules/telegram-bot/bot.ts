@@ -1302,7 +1302,7 @@ MUHIM: Hech qachon arifmetika hisoblama. Jami summalarni qo'shma, ayirma, o'zgar
       { temperature: 0.7, max_tokens: 512 }
     );
 
-    await sendTelegramMessage(chatId, response);
+    await sendTelegramMessage(chatId, response.replace(/<br\s*\/?>/gi, '\n'));
   } catch (error: any) {
     logger.error(`AI chat error for telegram user ${telegramId}: ${error.message}`);
     await sendTelegramMessage(chatId, 'Kechirasiz, xatolik yuz berdi. Qayta urinib ko\'ring.');

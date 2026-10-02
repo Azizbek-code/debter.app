@@ -66,7 +66,7 @@ const RETRY_OPTIONS = {
 };
 
 const HTTP_OPTIONS = {
-  timeout: 45000,
+  timeout: 60000,
   retryOptions: RETRY_OPTIONS,
 };
 
@@ -271,7 +271,7 @@ export async function extractVoiceTransaction(filePath: string, currency: string
         httpOptions: HTTP_OPTIONS,
       },
     }),
-    30000,
+    65000,
     'Audio tahlili'
   );
 
