@@ -6,7 +6,7 @@ import { logger } from '../../utils/logger';
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env';
 
-const MODEL = 'gemini-3.5-flash';
+const MODEL = 'gemini-3.8-flash';
 
 
 const genAI = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
@@ -76,6 +76,7 @@ const MIME_MAP: Record<string, string> = {
   '.mp4': 'audio/mp4',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
   '.webm': 'audio/webm',
   '.flac': 'audio/flac',
   '.aac': 'audio/aac',
